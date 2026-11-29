@@ -1,0 +1,27 @@
+{
+ "route-train.jsonl": {
+  "lines": 1926,
+  "bytes": 3296988,
+  "sha256": "2b0228e54c60d5e9"
+ },
+ "route-eval.jsonl": {
+  "lines": 180,
+  "bytes": 318608,
+  "sha256": "19e37b1556bbf476"
+ },
+ "real-20261127.eval.jsonl": {
+  "lines": 163,
+  "bytes": 252423,
+  "sha256": "cf1334fb41c6ff36"
+ },
+ "unknown-v2-20261129.jsonl": {
+  "lines": 120,
+  "bytes": 180250,
+  "sha256": "df3a125ccce7e5c8"
+ },
+ "unknown-expand-20261127.jsonl": {
+  "lines": 60,
+  "bytes": 94421,
+  "sha256": "307dfa00f0798c5a"
+ }
+}
