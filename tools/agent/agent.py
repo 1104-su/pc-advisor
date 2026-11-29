@@ -4829,28 +4829,44 @@ def _linkify_models(text, models=None):
     #    结果变成 [[短名](url)（规格）](url) 嵌套。
     #
     #    修法：替换过的 url 记下来，同一台机器不再替换第二次。
+    # 🔴 2026-11-29 重写：**区间互斥替换**，从根本上杜绝嵌套。
+    #
+    #    之前用「按长度降序逐个 re.sub」+ 两个守卫，但守卫互相打架：
+    #      · 守卫太严 → 长名匹配不上 → 退了更短的 → 串机器
+    #      · 守卫放宽 → 长名能匹配 → 但区间跨过已链的短名 → 嵌套
+    #
+    #    新做法：
+    #      ① 扫出**所有**机器名在原文中的所有出现位置（不替换，只记录）
+    #      ② 按「区间长度降序」保留，被更长区间覆盖的丢掉
+    #      ③ 从后往前替换（倒序插入不影响前面下标）
+    #
+    #    结果：每段文字最多被包一次，物理上不可能嵌套。
+    _spans = []          # (start, end, name, url)
+    for _name, _url in uniq:
+        _pat = (r"(?<![\]\[()])" + re.escape(_name)
+                + r"(?![0-9A-Za-z\u4e00-\u9fff\]\[()])")
+        for _mo in re.finditer(_pat, text):
+            _spans.append((_mo.start(), _mo.end(), _name, _url))
+
+    # 长区间优先；被已选区间覆盖或交叉的丢弃
+    _spans.sort(key=lambda x: (-(x[1] - x[0]), x[0]))
+    _picked = []
+    for _sp in _spans:
+        _s0, _e0 = _sp[0], _sp[1]
+        _clash = False
+        for _p in _picked:
+            if not (_e0 <= _p[0] or _s0 >= _p[1]):     # 有交集
+                _clash = True
+                break
+        if not _clash:
+            _picked.append(_sp)
+
+    # 从后往前替换
+    _picked.sort(key=lambda x: -x[0])
     out = text
-    _done_urls = set()
-    for name, url in uniq:
-        if url in _done_urls:
-            continue
-        if ("[%s](" % name) in out:
-            _done_urls.add(url)
-            continue
-        # 🔴 2026-11-27 修贪心吃前缀：
-        #    「联想小新 16」被替换成「[联想小新](url) 16」——
-        #    池子里那台叫「联想小新」（无后缀），不代表用户说的是它。
-        #
-        #    判据：名字后面 1-3 字符内出现数字 → 这是更长型号的前缀，跳过。
-        #          「联想小新 16」 → 后面是 " 16" → 跳过
-        #          「联想小新，16 寸屏」 → 后面是 "，" → 正常替换
-        pat = (r"(?<![\]\[()])" + re.escape(name)
-               + r"(?![0-9A-Za-z\u4e00-\u9fff\]\[()])"
-               + r"(?!\s{0,2}\d)")
-        new = re.sub(pat, "[%s](%s)" % (name, url), out, count=1)
-        if new != out:
-            out = new
-            _done_urls.add(url)
+    for _s0, _e0, _name, _url in _picked:
+        out = out[:_s0] + "[%s](%s)" % (_name, _url) + out[_e0:]
+
     return out
 
 

@@ -1,0 +1,631 @@
+[
+ {
+  "input": "",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "   ",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "哈哈哈",
+  "kw": {},
+  "sig": {
+   "stage": "social",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "谢谢",
+  "kw": {},
+  "sig": {
+   "stage": "social",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "太贵了",
+  "kw": {},
+  "sig": {
+   "stage": "social",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "好的",
+  "kw": {},
+  "sig": {
+   "stage": "social",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "库里最便宜的是哪台",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "有多少台带独显",
+  "kw": {},
+  "sig": {
+   "stage": "analyze",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "五千以下有几台",
+  "kw": {},
+  "sig": {
+   "stage": "analyze",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "各品牌分布",
+  "kw": {},
+  "sig": {
+   "stage": "analyze",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "想买个笔记本",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": "thin",
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "要笔记本，预算7000",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": "thin",
+   "budget": 7000,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "要台式",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": "desktop",
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "台式机，预算8000，打游戏",
+  "kw": {},
+  "sig": {
+   "stage": "build_pc",
+   "cat": "desktop",
+   "budget": 8000,
+   "purpose": [
+    "gaming"
+   ],
+   "carry": null,
+   "focus": null,
+   "n_questions": 2,
+   "n_warnings": 1,
+   "n_ranked": 0,
+   "n_plans": 3
+  }
+ },
+ {
+  "input": "台式机，预算6000，办公",
+  "kw": {},
+  "sig": {
+   "stage": "build_pc",
+   "cat": "desktop",
+   "budget": 6000,
+   "purpose": [
+    "office"
+   ],
+   "carry": null,
+   "focus": null,
+   "n_questions": 2,
+   "n_warnings": 1,
+   "n_ranked": 0,
+   "n_plans": 2
+  }
+ },
+ {
+  "input": "装一台，预算一万，跑模型",
+  "kw": {},
+  "sig": {
+   "stage": "build_pc",
+   "cat": null,
+   "budget": 10000,
+   "purpose": [
+    "ai"
+   ],
+   "carry": null,
+   "focus": null,
+   "n_questions": 2,
+   "n_warnings": 1,
+   "n_ranked": 0,
+   "n_plans": 2
+  }
+ },
+ {
+  "input": "要笔记本，预算7000，打游戏",
+  "kw": {},
+  "sig": {
+   "stage": "recommend",
+   "cat": "gaming",
+   "budget": 7000,
+   "purpose": [
+    "gaming"
+   ],
+   "carry": null,
+   "focus": "jd-hp-omen11amd-r98945hx-16g-1t-5060-20261110",
+   "n_questions": 3,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "要笔记本，预算5000，办公用",
+  "kw": {},
+  "sig": {
+   "stage": "recommend",
+   "cat": "thin",
+   "budget": 5000,
+   "purpose": [
+    "office"
+   ],
+   "carry": null,
+   "focus": "thin-xiaoxin16",
+   "n_questions": 2,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "要笔记本，预算8000，学设计",
+  "kw": {},
+  "sig": {
+   "stage": "recommend",
+   "cat": "thin",
+   "budget": 8000,
+   "purpose": [
+    "design"
+   ],
+   "carry": null,
+   "focus": "add-matebook14-2026",
+   "n_questions": 2,
+   "n_warnings": 1,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "要笔记本，预算10000，剪视频",
+  "kw": {},
+  "sig": {
+   "stage": "recommend",
+   "cat": "thin",
+   "budget": 10000,
+   "purpose": [
+    "video"
+   ],
+   "carry": null,
+   "focus": "add-matebook14-2026",
+   "n_questions": 2,
+   "n_warnings": 1,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "笔记本，预算15000，跑模型",
+  "kw": {},
+  "sig": {
+   "stage": "recommend",
+   "cat": "thin",
+   "budget": 15000,
+   "purpose": [
+    "ai"
+   ],
+   "carry": null,
+   "focus": "spec-parsed-jd-lenovo-legion-r7000p2026-r9-8940hx-16",
+   "n_questions": 2,
+   "n_warnings": 1,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "加条内存",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": "upgrade",
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "换个固态",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": "upgrade",
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "内存条多少钱",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": "upgrade",
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "换一台",
+  "kw": {
+   "known": {
+    "cat": "thin",
+    "budget": 7000,
+    "purpose": [
+     "gaming"
+    ]
+   }
+  },
+  "sig": {
+   "stage": "recommend",
+   "cat": "gaming",
+   "budget": 7000,
+   "purpose": [
+    "gaming"
+   ],
+   "carry": null,
+   "focus": "jd-hp-omen11amd-r98945hx-16g-1t-5060-20261110",
+   "n_questions": 3,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "太贵了",
+  "kw": {
+   "known": {
+    "cat": "thin",
+    "budget": 8000,
+    "purpose": [
+     "gaming"
+    ]
+   }
+  },
+  "sig": {
+   "stage": "social",
+   "cat": "thin",
+   "budget": 8000,
+   "purpose": [
+    "gaming"
+   ],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "内存要32G",
+  "kw": {
+   "known": {
+    "cat": "thin",
+    "budget": 8000
+   }
+  },
+  "sig": {
+   "stage": "clarify",
+   "cat": "upgrade",
+   "budget": 8000,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "其实我主要办公",
+  "kw": {
+   "known": {
+    "cat": "thin",
+    "budget": 8000,
+    "purpose": [
+     "gaming"
+    ]
+   }
+  },
+  "sig": {
+   "stage": "recommend",
+   "cat": "gaming",
+   "budget": 8000,
+   "purpose": [
+    "gaming",
+    "office"
+   ],
+   "carry": null,
+   "focus": "gaming-yinxing",
+   "n_questions": 3,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "这个能玩黑神话吗",
+  "kw": {
+   "focus": "thin-xiaoxin16"
+  },
+  "sig": {
+   "stage": "fit",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": "thin-xiaoxin16",
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "电池能用多久",
+  "kw": {
+   "focus": "thin-xiaoxin16"
+  },
+  "sig": {
+   "stage": "followup",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": "thin-xiaoxin16",
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "保修几年",
+  "kw": {
+   "focus": "thin-xiaoxin16"
+  },
+  "sig": {
+   "stage": "followup",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": "thin-xiaoxin16",
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "电源够吗",
+  "kw": {
+   "known": {
+    "cat": "desktop",
+    "budget": 8000,
+    "purpose": [
+     "gaming"
+    ]
+   },
+   "last_stage": "build_pc"
+  },
+  "sig": {
+   "stage": "build_pc",
+   "cat": "desktop",
+   "budget": 8000,
+   "purpose": [
+    "gaming"
+   ],
+   "carry": null,
+   "focus": null,
+   "n_questions": 2,
+   "n_warnings": 1,
+   "n_ranked": 0,
+   "n_plans": 2
+  }
+ },
+ {
+  "input": "？？？",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "asdfgh",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ },
+ {
+  "input": "买电脑",
+  "kw": {},
+  "sig": {
+   "stage": "clarify",
+   "cat": null,
+   "budget": null,
+   "purpose": [],
+   "carry": null,
+   "focus": null,
+   "n_questions": 0,
+   "n_warnings": 0,
+   "n_ranked": 0,
+   "n_plans": 0
+  }
+ }
+]

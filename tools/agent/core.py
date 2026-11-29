@@ -1970,10 +1970,45 @@ def build_recommendation(slots, data=None, exclude=None):
         # 实测 2026-11-11：预算 3000 要游戏本，推出 ¥12124 的苍龙 18 Pro，
         # 还说"轻松跑满 3A"。用户看到的是"我要 3000 的，你给我 12000"。
         # 正确行为：按价格从低到高，给最接近预算的，并明确说清超了多少。
-        cheapest = min(o["price"] for o in ranked)
-        ranked = [o for o in ranked if o["price"] == cheapest] + \
-                 sorted([o for o in ranked if o["price"] != cheapest],
-                        key=lambda o: o["price"])
+        #
+        # 🔴 2026-11-29 修：**不能只在 ranked 里找最低价**。
+        #
+        #    事故：预算 1500 要游戏本 → 推荐 ¥14999 的 ROG 枪神9，
+        #    还打印「最便宜的是 ¥14999」—— 而真实最便宜是 ¥4189。
+        #
+        #    根因：rank_offers(limit=12) 按性能排序后只返回 12 台，
+        #    全池 117 台游戏本都超预算时，排序退化成纯按性能，
+        #    前 12 台全是顶配（¥14999-29999）——
+        #    **真正便宜的 ¥4189 被 limit 裁掉了**，
+        #    所以 min(ranked) 拿到的是 ¥14999，不是全池最低。
+        #
+        #    修法：回全池（同品类）重新找真实最便宜的那台。
+        _real_cheapest = min(
+            (o for o in offers
+             if o.get("cat") == cat and o.get("price")),
+            key=lambda o: o["price"], default=None)
+        if _real_cheapest and _real_cheapest.get("price") \
+                and (_real_cheapest["price"] < min(
+                    (o.get("price") or 0) for o in ranked
+                    if o.get("price")) or 0):
+            # 用全池真实最便宜的替换（保留 offer 结构）
+            _rc = dict(_real_cheapest)
+            _rc["_over"] = 1
+            # 补齐 rank_offers 会打的标记（下游要用）
+            _rc["_main"] = main_score(_rc, out["mode"])
+            _rc["_nodata"] = 1 if _rc["_main"] is None else 0
+            _rc["_tier"] = 0
+            _rc["_block"] = 0
+            _rc["_weight"] = 0.0
+            _rc["_blockers"] = []
+            # 全部超预算时，**只给真实最便宜的那 1 台**。
+            #
+            #    不能拿 ranked 里剩下的那些（¥17499/15499）凑数：
+            #    它们是 limit=12 截断后的顶配，对「预算 1500」毫无意义，
+            #    列出来只会让用户以为系统在乱推。
+            #    正确做法：只给最便宜的那台 + 说清真实门槛，让用户自己决定。
+            ranked = [_rc]
+        cheapest = min(o["price"] for o in ranked if o.get("price"))
         scope = CAT_NAMES.get(cat, cat)
         if narrowed:
             scope += "（" + "、".join(narrowed) + "）"
