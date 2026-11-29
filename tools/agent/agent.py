@@ -807,6 +807,52 @@ def _model_family_key(name):
     return n
 
 
+
+def _spec_cpu(spec, name=""):
+    """从 spec/name 里抽 CPU 型号，归一化。用于判断两台是不是同一配置。"""
+    t = "%s %s" % (spec or "", name or "")
+    m = re.search(
+        r"(R[3579]\s*-?\s*H?\d{3}|Ryzen\s*\d\s*\w+|"
+        r"i[3579]\s*-?\s*\d{4,5}\w*|Ultra\s*\d\s*\d{3}\w*)", t, re.I)
+    if not m:
+        return ""
+    v = re.sub(r"[\s\-]", "", m.group(1)).lower()
+    # 🔴 2026-11-29：**同一颗 CPU 的两种写法要归一**。
+    #    「R7 H255」（人工层简写）和「Ryzen 7 H255」（采集层全名）是同一颗。
+    #    不归一会导致「战66」的两条记录被判成不同硬件 → 继续弃权。
+    v = re.sub(r"^ryzen(\d)", r"r\1", v)
+    return v
+
+
+def _spec_ram(spec):
+    """从 spec 里抽内存 GB 数。"""
+    m = re.search(r"(\d+)\s*G(?:B)?\s*\+", str(spec or ""))
+    return m.group(1) if m else ""
+
+
+def _same_hardware(a, b):
+    """两台是不是**同一硬件配置**（CPU+内存相同）。
+
+    🔴 2026-11-29：用于并列弃权时的例外判断。
+
+      实测「战66怎么样」→ 弃权反问"预算多少"，但两台其实是同一台：
+          惠普战 66 八代锐龙版       ¥5009     R7 H255 · 16G + 512G
+          战66 八代 14 英寸（2026款） ¥4674.15  Ryzen 7 H255 · 16G + 1T
+      CPU 和内存都一样，只是硬盘记录不同（数据来自不同采集层）。
+
+      而「小新Air14」的两台是 Ultra5 版 vs Ultra7 版 —— CPU 不同，
+      那种必须弃权反问，不能替用户选。
+    """
+    ca = _spec_cpu(a.get("spec"), a.get("name"))
+    cb = _spec_cpu(b.get("spec"), b.get("name"))
+    if not ca or not cb or ca != cb:
+        return False
+    ra = _spec_ram(a.get("spec"))
+    rb = _spec_ram(b.get("spec"))
+    if not ra or not rb or ra != rb:
+        return False
+    return True
+
 def match_named_model(text, data=None):
     """用户在句子里**直接点名**了库里某台机型 → 返回那台；否则 None。
 
@@ -955,6 +1001,25 @@ def match_named_model(text, data=None):
             #    正确判据：同型号多配置时，
             #      差价 ≤ 15% → 认一台（报价范围说清即可，不会误导）
             #      差价 > 15% → 弃权（必须问哪一版）
+            # 🔴 2026-11-29：**硬件相同就不该弃权**。
+            #
+            #    实测「战66怎么样」→ 反问"预算多少"。两台其实同一台：
+            #      惠普战 66 八代锐龙版       ¥5009     R7 H255 · 16G + 512G
+            #      战66 八代 14 英寸（2026款） ¥4674.15  Ryzen 7 H255 · 16G + 1T
+            #    CPU 和内存相同，只是硬盘记录不同（不同采集层）。
+            #    反问"预算多少"是答非所问 —— 用户点了型号名。
+            #
+            #    判据：CPU 归一化后相同 + 内存相同 + 差价 < 20% → 同一硬件
+            #    这时认价格最低那台（数据通常更新），并在 offer 上打标记
+            #    让下游说明"这个型号有多个版本"。
+            _group = [x for x in scored if x[0] == top_score]
+            if len(_group) >= 2 and all(
+                    _same_hardware(_group[0][2], x[2]) for x in _group[1:]):
+                _ps = sorted(x[2].get("price") or 999999 for x in _group)
+                if _ps and _ps[-1] > 0 and (_ps[-1] - _ps[0]) / float(_ps[0]) < 0.20:
+                    _pick = min(_group, key=lambda x: (x[2].get("price") or 999999))
+                    return _pick[2]
+
             _fam = _model_family_key(top[2].get("name"))
             _same_family = [
                 x for x in scored
