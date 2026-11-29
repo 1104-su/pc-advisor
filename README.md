@@ -338,8 +338,8 @@ tools/agent/
 ├─ server.py          HTTP 服务（7860）
 ├─ lora_server.py     可选：adapter 推理服务（兼容 Ollama API）
 ├─ index.html         单页前端（无框架、无构建）
-├─ run_all_tests.py   一条命令跑全部测试（26 个测试）
-├─ test_*.py          26 个测试文件，1600+ 项断言
+├─ run_all_tests.py   一条命令跑全部测试（25 个）
+├─ test_*.py          26 个测试文件，989 项断言
 ├─ train_route_lora.py  LoRA 训练脚本（QLoRA 4bit）
 ├─ eval_lora.py       adapter 评估
 ├─ merge_lora.py      合并 adapter 到基座

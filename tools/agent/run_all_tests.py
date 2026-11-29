@@ -66,6 +66,11 @@ TESTS = [
     ("test_e2e", True, "端到端"),
     ("test_relax_budget", True, "预算放宽"),
     ("test_slot_hard", True, "硬约束"),
+    # 🔴 2026-11-29 补：新增的三个测试原来没登记，
+    #    导致 `python run_all_tests.py` 从来没跑到它们。
+    #    装机逻辑或 _run 结构改坏了不会报警 —— 这正是它们存在的意义。
+    ("test_build_pc", True, "装机方案"),
+    ("test_run_snapshot2", True, "_run 行为快照"),
 ]
 
 # 各种输出格式 → (通过数, 总数)
