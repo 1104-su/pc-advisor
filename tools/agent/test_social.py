@@ -60,7 +60,12 @@ SHOULD = [
     ("多谢，先这样", "thanks"),               # thanks 优先于 bye
     ("先这样吧，再见", "bye"),
     ("太贵了", "frustration"),
-    ("这个价我买不起", "frustration"),
+    # 🔴 2026-11-29 移除「这个价我买不起」：
+    #    它不该走社交。代码里 TASK_SIGNAL 明确把它列为「有活儿要干」——
+    #    用户说买不起 = 这个价位他不要，要一台买得起的。
+    #    走 social 只会回一段"两条路你选"，把他晾在那儿。
+    #    已验证它正确走 recommend 并推更便宜的机器。
+    #    （顺带发现 budget_intent 把它判成 relax 导致预算反涨 —— 已修）
     ("看不懂这些参数", "frustration"),
     ("我有点纠结", "indecision"),
     ("不知道选哪个", "indecision"),
