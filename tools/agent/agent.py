@@ -752,6 +752,61 @@ _SHARP_SUFFIX = ("pro", "air", "plus", "max", "se", "ultra", "book",
                  "锐龙版", "酷睿版", "战斗版", "超能本", "旗舰版", "柔光版")
 
 
+# 🔴 2026-11-29：**型号族**（去掉配置后缀后的名字）。
+#
+#    用于否决④的例外：同一型号的多台不同配置，不该被判成"分不清"。
+#
+#    实测事故（用户反馈）：「拯救者Y9000P的链接」→ 反问「预算多少」。
+#    池子里 5 台「拯救者 Y9000P」配置不同，别名得分全 12、长度全 9，
+#    否决④直接弃权。但用户问的就是这个型号 —— 随便给一台都能答上。
+#
+#    配置后缀的形态（本项目数据实际出现的）：
+#      全角/半角括号里的规格：（Ultra9275HX/32G/1T/RTX5090/16.0"）
+#      结尾价格标注：/¥9299
+#      「系列自营在售款」这类描述
+# 品牌前缀表（去家族键时剥掉）
+_BRAND_PREFIX = (
+    "机械革命", "联想", "华硕", "惠普", "戴尔", "华为", "荣耀",
+    "小米", "红米", "redmi", "神舟", "雷神", "宏碁", "acer",
+    "七彩虹", "微星", "msi", "苹果", "thinkpad", "thinkbook",
+)
+
+
+def _model_family_key(name):
+    """去掉配置后缀、品牌前缀、年份后的型号名，用于判断是否同一型号。
+
+    🔴 2026-11-29：**同一型号在池子里命名不统一**，必须都剥掉才算同族。
+
+        实测：「拯救者 Y9000P 2026」vs「联想拯救者Y9000P（i9-14900HX/...）」
+        只去配置括号后是 '拯救者y9000p2026' vs '联想拯救者y9000p' → 判不同族，
+        于是「拯救者Y9000P的链接」仍被弃权。
+
+    剥离顺序：括号配置 → 价格标注 → 品牌前缀 → 年份 → 「系列」描述。
+    ⚠️ 不能剥型号里的数字（y9000p 的 9000 是型号），只剥 4 位年份。
+    """
+    if not name:
+        return ""
+    n = str(name)
+    # ① 去括号内容（全角+半角）
+    n = re.sub(r"（[^）]*）", "", n)
+    n = re.sub(r"\([^)]*\)", "", n)
+    # ② 去结尾的 /¥xxxx 价格标注
+    n = re.sub(r"/\s*¥\s*\d+\s*$", "", n)
+    # ③ 去「系列自营在售款」这类描述
+    n = re.sub(r"[（(]?系列[^）)]*[）)]?$", "", n)
+    # ④ 归一化（去空格/大小写统一）
+    n = _norm(n)
+    # ⑤ 去品牌前缀（可能在开头）
+    for b in _BRAND_PREFIX:
+        bb = b.lower()
+        if n.startswith(bb):
+            n = n[len(bb):]
+            break
+    # ⑥ 去 4 位年份（20xx），独立数字段
+    n = re.sub(r"(?<!\d)20\d{2}(?!\d)", "", n)
+    return n
+
+
 def match_named_model(text, data=None):
     """用户在句子里**直接点名**了库里某台机型 → 返回那台；否则 None。
 
@@ -882,6 +937,39 @@ def match_named_model(text, data=None):
                 tail = top[4][len(second[4]):]
                 extra_is_model_char = bool(re.fullmatch(r"[a-z0-9]", tail))
         if second[0] >= top_score * 0.7 and longer < 2 and not extra_is_model_char:
+            # 🔴 2026-11-29 例外：**同一型号的不同配置不算"分不清"**。
+            #
+            #    实测（用户反馈）：「拯救者Y9000P的链接」→ 反问预算。
+            #    池子里 5 台「拯救者 Y9000P」配置不同，得分/长度全相同，
+            #    否决④直接弃权。但用户问的就是这个型号 —— 给哪台都能答上。
+            #
+            #    判据：并列的这几台，去掉配置后缀后名字相同 → 同一型号。
+            #    这时取价格最低那台（配置最基础，最容易核对）。
+            # 🔴 2026-11-29 修正：**只有配置差价小才认，差价大必须弃权**。
+            #
+            #    上一版「同型号多配置就取最低价」太激进了，回归打回 5 条：
+            #      XPS 13 / 苍龙18 / Y7000P / 极光X / 隐星P16 → 全都该弃权
+            #    因为这些机器不同配置差价巨大（Y7000P 差 5000 元、
+            #    苍龙18 差 1225 元），认成某一台 = 用户拿着错的报价去比价。
+            #
+            #    正确判据：同型号多配置时，
+            #      差价 ≤ 15% → 认一台（报价范围说清即可，不会误导）
+            #      差价 > 15% → 弃权（必须问哪一版）
+            _fam = _model_family_key(top[2].get("name"))
+            _same_family = [
+                x for x in scored
+                if _model_family_key(x[2].get("name")) == _fam and _fam
+            ]
+            if len(_same_family) >= 2:
+                _ps = sorted(x[2].get("price") or 0
+                             for x in _same_family if x[2].get("price"))
+                if _ps and _ps[0] > 0:
+                    _spread = (_ps[-1] - _ps[0]) / float(_ps[0])
+                    if _spread <= 0.15:
+                        # 差价小 → 取最低价那台（配置通常最基础）
+                        _same_family.sort(
+                            key=lambda x: (x[2].get("price") or 999999))
+                        return _same_family[0][2]
             return None
 
     # --- 否决⑤：句子里**只有品牌+系列名**，没有型号数字/后缀 → 弃权 ---
@@ -3598,7 +3686,20 @@ def _is_pure_leak(text):
         #     「买不起」是事实陈述，不是疑问。判据：用户说「我拿不出」= 没预算，
         #     系统该做的事是**不推荐**。」
         #   新增：事实陈述|不是疑问|不推荐|不提|该做的事是|你不能拿|不要拿|不是问推荐
-        r"|事实陈述|不是疑问|不推荐|不提[「\"]|该做的事是|你不能拿|不要拿|不是问推荐"
+        r"|事实陈述|不是疑问|不推荐|不提[「\"]|该做的事是|你不能拿|不要拿|"
+        r"不是问推荐|"
+        # 🔴 2026-11-29 第三批：**思考过程被当回答输出**。
+        #
+        #    实测：「暗影精灵11 多少钱」的回答是
+        #      「这句问的是价格，不是配置。…所以得从「按规格能确认的几点」里找——
+        #        「没有价格」是事实，但得说清楚…不能说「库里没有价格」——
+        #        那等于在说「这台不存在」。要给用户一个行动路径…
+        #        ⚠️ 不许编价格，不许说「大约 7000」——那是猜的。」
+        #
+        #    特征：模型在自言自语地推理，不是对用户说话。
+        #    词：那怎么办 / 所以得从 / 要给用户 / 得说清楚 / 那是猜的 / 等于在说
+        r"不许说[「\"]|不能说[「\"]|那怎么办|所以得从|要给用户|"
+        r"得说清楚|那是猜的|不是价格字段|等于在说|那等于在说"
         r"系统会(补|加|写|在)|会补上|交给代码|按规则")
     _tells = len(_PROMPT_TELL.findall(t))
     you = len(re.findall(r"你该|你不能|你要|你不要|你不该|你必须", t))
@@ -3629,6 +3730,99 @@ def _is_pure_leak(text):
         return False
     return True
 
+
+
+# 只有这些 stage 的回答才可能"讲某台机器"，才需要泄漏清理。
+# analyze（统计/聚合）和 social（寒暄）本来就不该有机型信息，
+# 它们命中特征词是误报，替换会跑题。
+_SCRUB_STAGES = ("recommend", "fit", "followup", "compare",
+                 "exhausted", "build_pc", "build_followup")
+
+
+def _scrub_leak(reply, offer=None, stage=None):
+    """把回答里的提示词泄漏清掉。**所有出口都要过这一道。**
+
+    🔴 2026-11-29：为什么要单独抽出来。
+
+      `_run` 末尾有泄漏检查（L7667），但 `followup` 有 10 个 return 点，
+      全部在它之前返回 —— 检查根本跑不到。
+
+      实测：「暗影精灵11 多少钱」→ stage=followup，
+      reply 是「这句问的是价格，不是配置。…所以得从「按规格能确认的几点」里找——
+      「没有价格」是事实，但得说清楚…⚠️ 不许编价格，不许说「大约 7000」——那是猜的。」
+
+      这是模型在自言自语地推理，不是对用户说话。
+
+    做法：
+      ① 整段泄漏（_is_pure_leak）→ 换成纯数据陈述
+      ② 局部泄漏（_leak_marker）→ 从泄漏点截断
+      ③ 截断后太短（<15 字）→ 换成兜底陈述
+    """
+    if not reply or not isinstance(reply, str):
+        return reply
+
+    # 🔴 只处理会讲机型的 stage。analyze / social / clarify 等
+    #    命中特征词是误报，替换会跑题（回归抓到：
+    #    「8000以内游戏本平均多重」被换成「这台的具体信息…」）。
+    if stage is not None and stage not in _SCRUB_STAGES:
+        return reply
+
+    try:
+        if _is_pure_leak(reply):
+            if offer:
+                _nm = offer.get("name") or ""
+                _pr = offer.get("price")
+                _sp = offer.get("spec") or ""
+                _pt = ("，到手 ¥%s" % _money(_pr)) if _pr else ""
+                if _sp:
+                    return "这台是 %s%s。配置是 %s。" % (_nm, _pt, _sp)
+                if _nm:
+                    return "这台是 %s%s。" % (_nm, _pt)
+            return ("这台的具体信息我这边没整理全。"
+                    "价格和配置以商品详情页为准，我不编。")
+    except Exception:
+        pass
+
+    try:
+        lp = _leak_marker(reply)
+        if lp is not None and lp >= 40:
+            cut = reply[:lp].rstrip()
+            # 🔴 2026-11-29：**截断保留太多 = 泄漏在开头，截断没意义**。
+            #
+            #    实测「暗影精灵11 多少钱」：原文 204 字，_leak_marker 返回 178，
+            #    截断后保留 87% —— 那 87% 全是模型自言自语：
+            #      「这句问的是价格，不是配置。…所以得从「按规格能确认的几点」里找——
+            #        「没有价格」是事实，但得说清楚…⚠️ 不许编价格」
+            #    截断只在「前半段正常、后半段泄漏」时有用。
+            #    保留比例 > 60% → 说明开头就是泄漏 → 必须整体替换。
+            if len(cut) >= 15 and len(cut) < len(reply) * 0.6:
+                return cut
+            # 否则落到下面的替换逻辑
+            # ⚠️ 只有 offer 存在时才给机型陈述 ——
+            #    analyze 类（统计/聚合）回答本来就不是"某台机器"，
+            #    套 offer 兜底会完全跑题（回归 test_analyze 27→26 抓到的）。
+            if offer:
+                _nm = offer.get("name") or ""
+                _pr = offer.get("price")
+                _sp = offer.get("spec") or ""
+                _pt = ("，到手 ¥%s" % _money(_pr)) if _pr else ""
+                if _sp:
+                    return "这台是 %s%s。配置是 %s。" % (_nm, _pt, _sp)
+                if _nm:
+                    return "这台是 %s%s。" % (_nm, _pt)
+            return "这个我这边没有可靠数据，不编。"
+            # 截断后太短 → 说明主要内容就是泄漏
+            if offer:
+                _nm = offer.get("name") or ""
+                _pr = offer.get("price")
+                if _nm:
+                    _pt = ("，到手 ¥%s" % _money(_pr)) if _pr else ""
+                    return "这台是 %s%s。" % (_nm, _pt)
+            return "这个我这边没有可靠数据，不编。"
+    except Exception:
+        pass
+
+    return reply
 
 def _vague_praise(text):
     """**泛泛的正面/中性评价** —— 没有具体名词，但实质是在下结论。
@@ -5887,7 +6081,15 @@ SOCIAL_PATTERNS = [
         r"^\s*((你好|您好|hi|hello|在吗|在不在|有人吗|哈喽|嗨|呀)\s*"
         r"[!！。.，,~～、；;\s]*){1,4}$", re.I)),
     ("praise", re.compile(r"你(真|太|挺)?(厉害|牛|聪明|专业|好用|不错)|这(东西|个)?(真)?(挺好|不错|可以)")),
-    ("smalltalk", re.compile(r"^(哈+|嗯+|哦+|好的|好|行|ok|okay|收到)\s*[!！。,.~～\s]*$", re.I)),
+    # 🔴 2026-11-29 补：**语气后缀**（吧/了/啊/呢/呀/哦）。
+    #
+    #    日志暴露：用户说「行吧」表示结束，但正则要求「行」后面直接结束，
+    #    classify_social 返回 None → 系统又追问「是笔记本还是台式」。
+    #    那个会话连续 clarify 22 次，一部分就是这个原因。
+    ("smalltalk", re.compile(
+        r"^(哈+|嗯+|哦+|噢+|好|行|可以|ok|okay|收到)"
+        r"(的|吧|了|啊|呢|呀|哦|嘛|呢)*"
+        r"\s*[!！。,.~～\s]*$", re.I)),
 ]
 
 # 句子里有这些 = 有活儿要干，不许被社交层吃掉
@@ -6101,6 +6303,25 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
             sl["_askedTopics"] = _topics
             out["slots"] = sl
     _sample_log(user_text, out, focus)
+    # 🔴 2026-11-29：**所有出口统一过一道泄漏清理**。
+    #
+    #    原因：`followup` 有 10 个 return 点，全在 _run 末尾的泄漏检查之前返回。
+    #    实测「暗影精灵11 多少钱」→ stage=followup，reply 是提示词泄漏：
+    #      「这句问的是价格，不是配置。…所以得从「按规格能确认的几点」里找——
+    #        「没有价格」是事实，但得说清楚…⚠️ 不许编价格，不许说「大约 7000」——那是猜的。」
+    #
+    #    放在 run() 而不是 _run()：run() 是所有路径的必经出口，一处覆盖全部。
+    try:
+        _fixed = _scrub_leak(
+            out.get("reply"),
+            (out.get("result") or {}).get("ranked", [None])[0]
+            if (out.get("result") or {}).get("ranked") else None,
+            stage=out.get("stage"))
+        if _fixed and _fixed != out.get("reply"):
+            out["reply"] = _fixed
+    except Exception:
+        pass
+
     return out
 
 
@@ -6955,9 +7176,20 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
     #      → 用户说"笔记本"只表示要便携，说了"打游戏"就该配游戏本
     #      → 但用户明说"轻薄本"时不许改（那是他真的要轻薄）
     _cat_from_user = bool(CAT_EXPLICIT.search(user_text or ""))
-    if not slots.get("cat") and "gaming" in (slots.get("purpose") or []):
-        slots["cat"] = "gaming"
-    elif (slots.get("cat") == "thin"
+    # 🔴 2026-11-29 删掉原来的「cat 为空 + gaming → 推成游戏本」。
+    #
+    #    原因：与 SLOT_SYS 规则第 4 条冲突 ——
+    #      「不要仅凭用途（打游戏/剪视频/写代码/办公）反推成 gaming 或 desktop，
+    #        用途和品类是两件事，替用户定品类会让他以为你没听懂。」
+    #    这条规则是 2026-11-11 实测后写的，比 PRD §8.4 更晚也更明确。
+    #
+    #    产品上：用户说「宿舍打游戏」可能想要台式（更便宜）。
+    #    系统直接定游戏本 = 替他选了更贵的那条路。
+    #    test_slot_hard 的 R12「宿舍里打游戏用，不带走」正是这个判据。
+    #
+    #    保留下面 elif 那一支：那是「用户已明说 thin + 要打游戏」的硬伤处理，
+    #    属于"用户已选品类、用途有冲突"，和"仅凭用途定品类"是两件事。
+    if (slots.get("cat") == "thin"
           and "gaming" in (slots.get("purpose") or [])
           and not _cat_from_user):
         # 首轮直接抽到 thin + 要打游戏 + 没点名品类 → 改游戏本
