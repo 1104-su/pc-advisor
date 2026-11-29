@@ -1522,6 +1522,79 @@ def has_dgpu(o):
     return any(w in (o.get("spec") or "") for w in GPU_WORDS)
 
 
+
+# 🔴 2026-11-29 新增：**独显够不够打游戏**（比 has_dgpu 严格）。
+#
+#    事故（test_attack8 抓到）：
+#      输入「7000 的轻薄本，还要能打游戏」→ 推荐 Redmi Book Pro 14（核显），
+#      且**没标记「这个品类里没有能打的」** —— 用户会以为它能打游戏。
+#
+#    根因：池子里 7000 以内有 10 台「独显轻薄本」，
+#    但都是 i5-10210U + Radeon RX640 / MX250 这种 2019 年的入门配置。
+#    `has_dgpu` 只看"有没有独显"，于是 noGamingInCat 不触发。
+#
+#    判据：能跑 3A 的入门线大约是 GTX 1650 / RX 5500M 及以上。
+#    MX 系列、RX 640、MX250/MX350 这类是「有独显但跑不动 3A」。
+_GAMING_CAPABLE_GPU = re.compile(
+    r"RTX\s*(\d{4})|GTX\s*(\d{3,4})|RX\s*(\d{4})|"
+    r"Radeon\s*(\d{4})",
+    re.I)
+
+# 明确「不够格」的型号（入门独显，跑不了 3A）
+_WEAK_GPU = re.compile(
+    r"MX\s*\d{3}|RX\s*640|RX\s*550|Radeon\s*5[0-9]0\b|"
+    r"GeForce\s*9[0-9]0|GT\s*\d{3}",
+    re.I)
+
+
+def gaming_capable_gpu(o):
+    """这台机器的独显够不够跑 3A（比 has_dgpu 严格）。
+
+    has_dgpu 只判「有没有独显」，但 MX250/RX640 也算独显 ——
+    那种机器跑 3A 是跑不动的。这个函数额外判「够不够」。
+
+    返回 True 表示够，False 表示不够（或没有独显）。
+    """
+    if not has_dgpu(o):
+        return False
+    # 🔴 2026-11-29 修：**gpu.model 常常是空的**，型号只写在 spec 里。
+    #
+    #    实测：池子里 14 台独显轻薄本的 gpu.model 全为空，
+    #    例如「戴尔XPS（i77700HQ/8G/GeForceGTX1050/15.6"）」。
+    #    只读 gpu.model 会把它们全判成「没有独显」→ 误报「这个品类没有能打的」。
+    #
+    #    has_dgpu 的写法是对的（结构化字段 + spec 字符串两道判据），照抄。
+    gpu = ((o.get("gpu") or {}).get("model") or "")
+    if not gpu:
+        # 从 spec 里抠显卡型号
+        spec = o.get("spec") or ""
+        m_gpu = re.search(
+            r"(RTX\s*\d{4}|GTX\s*\d{3,4}|RX\s*\d{4}|MX\s*\d{3}|"
+            r"Radeon\s*\w+|GeForce\s*\w+)", spec, re.I)
+        gpu = m_gpu.group(1) if m_gpu else ""
+    if not gpu:
+        return False
+    # 明确不够格的先排除
+    if _WEAK_GPU.search(gpu):
+        return False
+    # 有型号数字的，按门槛判断
+    m = _GAMING_CAPABLE_GPU.search(gpu)
+    if not m:
+        # 没有可识别型号 —— 保守认为不够（宁可不吹）
+        return False
+    # GTX 16xx / RTX 20xx+ / RX 5xxx+
+    for gi, grp in enumerate(m.groups()):
+        if not grp:
+            continue
+        n = int(grp)
+        if gi == 0 and n >= 2000:        # RTX 20xx+
+            return True
+        if gi == 1 and n >= 1650:        # GTX 1650+
+            return True
+        if gi in (2, 3) and n >= 5500:   # RX 5500M+
+            return True
+    return False
+
 def gpu_igpu(o):
     """数据**明确写着**这是核显。
 
@@ -2025,9 +2098,12 @@ def build_recommendation(slots, data=None, exclude=None):
     #   这里只**把冲突标出来**，不换品类：换品类必须问用户（见 agent 的 16:27 注释）。
     pur = slots.get("purpose") or []
     if "gaming" in pur and cat not in ("gaming", "desktop"):
+        # 🔴 2026-11-29：has_dgpu → gaming_capable_gpu。
+        #    MX250/RX640 这类入门独显跑不动 3A，不该算"这个品类里有能打的"。
         in_budget = [o for o in offers
                      if o["cat"] == cat and o.get("price")
-                     and o["price"] <= budget * 1.05 and has_dgpu(o)]
+                     and o["price"] <= budget * 1.05
+                     and gaming_capable_gpu(o)]
         if not in_budget:
             out["noGamingInCat"] = True
             # 给个着落：同品类里最便宜的独显机（可能在预算外），用来回答"那要多少钱"
