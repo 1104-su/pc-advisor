@@ -78,6 +78,10 @@ ck("推荐池无苹果机", not macs, str(macs[:4]))
 #    同时带动 outOfScope 从 4 涨到 7 —— 新增了 3 台苹果系（MacBook Pro 等），
 #    它们**被正确挡掉**（"推荐池无苹果机"那条仍然是绿的）。
 #
+#    2026-11-29 更新到 244/228：
+#      体检发现池子混了 7 台手机（红米Note/vivo×2/Pura X/iPhone×2/nova），
+#      删掉；同时 5 台真笔记本（小新Air/Surface Pro/ROG幻X×3）的 cat 为空
+#      永远进不了池，补上 cat 后能进池 → 净 +5。
 #    2026-11-16 晚 从 211/7/195 更新到 239/7/223：
 #    给 ZOL 那批补了 `price.list`（三方参考价，28 台原本 list/final 双空）。
 #    `_pool_to_offer` 的判据是 `final or list`，所以这 28 台从「没有价格 → return None
@@ -89,12 +93,12 @@ ck("推荐池无苹果机", not macs, str(macs[:4]))
 #       其中与现有池同配置的 1 台、采集内部重复 2 台都被剔除了。
 #       第二次涨的 28 台也核对过：配置指纹重复组里没有「同名同配置」的自重复，
 #       47 组重复全是**不同品牌的不同机型**（如小新 Pro 14 与战 66 都配 32G/1T/核显）。
-ck("推荐池总数 = 239", len(pool) == 239, "实际 %d" % len(pool))
+ck("推荐池总数 = 244", len(pool) == 244, "实际 %d" % len(pool))
 
 # 挡掉的机器必须被记下来（不是"文件里本来就没有"）
 ps = core.pool_stats()
 ck("采集池挡掉 7 台范围外机型", ps.get("outOfScope") == 7, str(ps))
-ck("采集池进池 = 223 台", ps.get("total") == 223, str(ps.get("total")))
+ck("采集池进池 = 228 台", ps.get("total") == 228, str(ps.get("total")))
 
 # ---------- 2. 分辨力对照：故意喂假 Mac，必须判 True ----------
 fake_mac_brand = {"id": "x1", "name": "某机型 14", "brand": "Apple", "chip": "M4"}

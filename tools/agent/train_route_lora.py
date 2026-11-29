@@ -500,9 +500,22 @@ def main():
         eval_steps=CFG["save_steps"] if ds_eval else None,
     )
 
+    # 🔴 2026-11-29：卡死告警（见 train_watchdog.py 的说明）。
+    #
+    #    v10 训练在 564/722 步卡死，单步 11 秒变 8590 秒，
+    #    日志停滞 477 分钟 —— 8 小时才发现。
+    #    根因：物理内存剩 1.9GB，系统疯狂换页。
+    try:
+        from train_watchdog import StallWatchdog as _WD
+        _callbacks = [_WD()]
+    except Exception as _e:
+        print("  ⚠ watchdog 不可用（不影响训练）：%r" % _e)
+        _callbacks = []
+
     trainer = Trainer(
         model=model, args=targs, train_dataset=ds_train,
-        eval_dataset=ds_eval, data_collator=collator)
+        eval_dataset=ds_eval, data_collator=collator,
+        callbacks=_callbacks)
 
     print()
     print("=== 开始训练 ===")
