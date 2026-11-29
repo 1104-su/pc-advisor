@@ -5996,6 +5996,139 @@ def _sample_log(user_text, out, focus=None):
         pass
 
 
+
+
+def _handle_social(_social, known, focus, last_stage, seen=None):
+    """0a 社交分支（招呼 / 道谢 / 收尾 / 纠结 / 太贵了）→ 接住人话，不推机器。
+
+    🔴 2026-11-29 从 `_run` 抽出（1697 行的拆分第一步）。
+
+    抽出原因：这段边界清晰、只读 known/focus/last_stage、不碰推荐引擎，
+    是 48 个顶层分支里风险最低的一个。抽出来后可单独测。
+
+    逻辑**原样搬运**，未改一行 —— 抽完立刻跑 test_run_snapshot2 比对。
+    """
+    _reply = social_reply(_social, known=known, last_stage=last_stage)
+    # 下一步按钮按标签给：收尾类（道谢/告别/夸奖）**不给**，
+    # 给了等于拦着人不让走。只给"这句之后真的能接住"的说法 ——
+    # 选项必须能被系统听懂，否则又是一次"点了没反应"（2026-11-12 的死循环教训）。
+    _SUG = {
+        "frustration": (["换一台", "把其余候选列出来"] if focus
+                        else ["预算 4000，只上课用", "预算 6000，学设计"]),
+        "indecision": (["换一台", "把其余候选列出来"] if focus
+                       else ["预算 6000，上课用", "预算 8000，打游戏"]),
+        "browse": ["预算 5000，上课用", "预算 8000，打游戏"],
+        "greet": (["接着说"] if focus else ["预算 5000，上课用", "预算 8000，打游戏"]),
+        "smalltalk": (["换一台", "把其余候选列出来"] if focus
+                      else ["预算 5000，上课用"]),
+    }
+    _sug = _SUG.get(_social, [])
+    return {"stage": "social", "slots": dict(known or {}), "social": _social,
+            "reply": _reply, "focus": focus,
+            "focusName": None, "picked": None,
+            "questions": [], "warnings": [], "suggest": _sug,
+            "dataAsOf": core.data_as_of(),
+            "seen": list(seen or []), "known": dict(known or {}),
+            "outside_products": [], "untraceable_numbers": [],
+            "fabricated_words": []}
+
+
+
+
+def _handle_outside_scope(outside_scope, known, focus):
+    """0b 范围外（手机/家电/苹果等）→ 明确拒绝，说清覆盖范围。
+
+    🔴 2026-11-29 从 `_run` 抽出（拆分第二步）。逻辑原样搬运。
+    """
+    return {"stage": "refuse", "slots": dict(known or {}), "picked": None,
+            "focus": focus,
+            "reply": "我只做 Windows 笔记本、台式整机和内存固态，%s 这类不在覆盖范围内。"
+                     "如果你有 Windows 机器的需求，我可以帮你看。" % outside_scope,
+            "reason": "范围外：" + outside_scope}
+
+
+
+def _handle_ghost(ghost, known, focus, user_text):
+    """0b4 用户点名了库里没有的型号 → 如实说「不认识」，绝不硬答。
+
+    🔴 2026-11-29 从 `_run` 抽出（拆分第三步）。逻辑原样搬运。
+    """
+    # 显示时保留用户原来的大小写写法（"ThinkBook 14" 比 "THINKBOOK14" 好看）
+    shown = re.search(r"[A-Za-z][A-Za-z0-9 ]{2,18}", user_text or "")
+    shown = shown.group(0).strip() if shown else ghost
+    # 🔴 这里原来写死「22 台」，v0.4 起池子是 100 台 —— 数字必须跟着池子走，
+    #   写死就会在用户面前报错数（而且是最容易当场被抓的那种错）。
+    n_all = len(_pool_offers_for_lookup())
+    reply = ("库里没采到这台 —— 你说的「%s」不在我这份数据里，"
+             "我不认识它的配置和价格，硬答就是编。\n"
+             "我现在能查的是这 %d 台（京东在售、有到手价和配置记录的）。"
+             "你可以换个型号问我，或者告诉我预算和用途，我从库里给你挑。"
+             % (shown, n_all))
+    return {"stage": "compare", "slots": dict(known or {}), "reply": reply,
+            "focus": focus, "focusName": None,
+            "questions": [], "warnings": [],
+            "dataAsOf": core.data_as_of(),
+            "outside_products": [], "untraceable_numbers": [],
+            "fabricated_words": [], "reason": "库里无此型号：" + ghost}
+
+
+
+def _wants_analyze(user_text):
+    """判断这句话是不是「问全库统计量」，走 analyze 路径。
+
+    🔴 2026-11-29 从 `_run` 抽出（拆分第四步）。
+       原来在 _run 里占 42 行，全是注释 + 两条正则。
+
+    判据（两层）：
+      ① 模型路由给 analyze（最可靠）
+      ② 模型不可用时规则兜底：命中统计词 且 没有推荐/装机动作
+
+    返回 True 表示该走 analyze 分支。
+    """
+    _lr_an = _LAST_ROUTE[0]
+    _want_analyze = bool(_lr_an and _lr_an.get("model_ok")
+                         and _lr_an.get("intent") == INTENT_ANALYZE)
+    if not _want_analyze:
+        # 规则兜底：明显的统计句式
+        #
+        # 🔴🔴 2026-11-23：**加了否定条件**，修一个实测 bug。
+        #
+        #    事故：「可以，放宽预算推荐几台」（上下文：7000 元轻薄本）
+        #    走成了 analyze 分支，回答：
+        #      「放宽预算后，华硕无畏 Pro16、华为 MateBook Pro S、
+        #        联想小新 Pro14、拯救者 R9000P 和荣耀猎人游戏本
+        #        这五台机型价格均为 7999 元。」
+        #
+        #    **完全荒诞**：用户要的是推荐，系统给了一句"五台同价"的废话。
+        #
+        #    根因：正则里的 `几台` 命中了「推荐**几台**」。
+        #    `几台` 在「有多少台」里是计数，在「推荐几台」里只是量词。
+        #
+        #    修法：命中统计词之后，再看有没有**明确的推荐/换台动作**。
+        #    有 → 不是统计，是推荐（analyze 否决）。
+        #
+        #    为什么用否决而不是删掉 `几台`：
+        #    「有几台带独显」是合法的统计问句，删了会漏。
+        _t = user_text or ""
+        _hit_stat = bool(re.search(
+            r"多少台|几台|平均|中位数|分布|各品牌|各品类|按品牌|"
+            r"最强|最弱|最贵|最便宜|排行|排名|占比|统计|对比一下各", _t))
+        # 「推荐几台」「换个几台」里的「几台」是量词，不是统计
+        #
+        # 🔴 2026-11-28 补：**装机动作也要否决**。
+        #    「预算8000有几台能配」→ _hit_stat 命中「几台」，
+        #    但用户要的是装机方案（"能配"），不是统计库容量。
+        #    这和 2026-11-23 修「推荐几台」是同一类问题的延伸 ——
+        #    当时只想到"推荐"，没想到"装机"。
+        _is_recommend = bool(re.search(
+            r"推荐|推几台|给几台|来几台|看几台|挑几台|选几台|"
+            r"换[一台两三四五六七八九十]|再来|再给|放宽|"
+            r"帮我找|给我找|列几台|来几款|推荐几款|"
+            r"(配|装)[得能下起出]|能(配|装)|配得出|装得下|"
+            r"配[^。！？，,]{0,4}(电脑|主机|整机|机子|一套)|装机|组装", _t))
+        _want_analyze = _hit_stat and not _is_recommend
+    return _want_analyze
+
 def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
          focus=None, verbose=False):
     """focus: 当前正在讨论的机型 id。
@@ -6043,42 +6176,14 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
 
     outside_scope = check_scope(user_text)
     if outside_scope:
-        return {"stage": "refuse", "slots": dict(known or {}), "picked": None,
-                "focus": focus,
-                "reply": "我只做 Windows 笔记本、台式整机和内存固态，%s 这类不在覆盖范围内。"
-                         "如果你有 Windows 机器的需求，我可以帮你看。" % outside_scope,
-                "reason": "范围外：" + outside_scope}
-
+        return _handle_outside_scope(outside_scope, known, focus)
     # 0a. 纯社交（招呼 / 道谢 / 收尾 / 纠结 / 太贵了）→ 接住人话，不推机器。
     #     放在 check_scope 之后（"苹果笔记本谢谢" 仍要先拒），
     #     放在一切槽位逻辑之前（"谢谢" 不该进 clarify 追问）。
     #     focus 必须原样带回去 —— 用户只是道谢，不代表放弃正在聊的那台。
     _social = classify_social(user_text)
     if _social:
-        _reply = social_reply(_social, known=known, last_stage=last_stage)
-        # 下一步按钮按标签给：收尾类（道谢/告别/夸奖）**不给**，
-        # 给了等于拦着人不让走。只给"这句之后真的能接住"的说法 ——
-        # 选项必须能被系统听懂，否则又是一次"点了没反应"（2026-11-12 的死循环教训）。
-        _SUG = {
-            "frustration": (["换一台", "把其余候选列出来"] if focus
-                            else ["预算 4000，只上课用", "预算 6000，学设计"]),
-            "indecision": (["换一台", "把其余候选列出来"] if focus
-                           else ["预算 6000，上课用", "预算 8000，打游戏"]),
-            "browse": ["预算 5000，上课用", "预算 8000，打游戏"],
-            "greet": (["接着说"] if focus else ["预算 5000，上课用", "预算 8000，打游戏"]),
-            "smalltalk": (["换一台", "把其余候选列出来"] if focus
-                          else ["预算 5000，上课用"]),
-        }
-        _sug = _SUG.get(_social, [])
-        return {"stage": "social", "slots": dict(known or {}), "social": _social,
-                "reply": _reply, "focus": focus,
-                "focusName": None, "picked": None,
-                "questions": [], "warnings": [], "suggest": _sug,
-                "dataAsOf": core.data_as_of(),
-                "seen": list(seen or []), "known": dict(known or {}),
-                "outside_products": [], "untraceable_numbers": [],
-                "fabricated_words": []}
-
+        return _handle_social(_social, known, focus, last_stage, seen)
     # ══════════════════════════════════════════════════════════════
     # 🔴 换血第 1 点：「要不要换台」由意图层说了算（2026-11-13 晚）
     # ══════════════════════════════════════════════════════════════
@@ -6137,48 +6242,7 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
     #    位置必须在 0c（点名机型）之前 —— 否则「有多少台有独显」里的
     #    "独显"可能被当机型名去匹配。
     # ═══════════════════════════════════════════════════════════
-    _lr_an = _LAST_ROUTE[0]
-    _want_analyze = bool(_lr_an and _lr_an.get("model_ok")
-                         and _lr_an.get("intent") == INTENT_ANALYZE)
-    if not _want_analyze:
-        # 规则兜底：明显的统计句式
-        #
-        # 🔴🔴 2026-11-23：**加了否定条件**，修一个实测 bug。
-        #
-        #    事故：「可以，放宽预算推荐几台」（上下文：7000 元轻薄本）
-        #    走成了 analyze 分支，回答：
-        #      「放宽预算后，华硕无畏 Pro16、华为 MateBook Pro S、
-        #        联想小新 Pro14、拯救者 R9000P 和荣耀猎人游戏本
-        #        这五台机型价格均为 7999 元。」
-        #
-        #    **完全荒诞**：用户要的是推荐，系统给了一句"五台同价"的废话。
-        #
-        #    根因：正则里的 `几台` 命中了「推荐**几台**」。
-        #    `几台` 在「有多少台」里是计数，在「推荐几台」里只是量词。
-        #
-        #    修法：命中统计词之后，再看有没有**明确的推荐/换台动作**。
-        #    有 → 不是统计，是推荐（analyze 否决）。
-        #
-        #    为什么用否决而不是删掉 `几台`：
-        #    「有几台带独显」是合法的统计问句，删了会漏。
-        _t = user_text or ""
-        _hit_stat = bool(re.search(
-            r"多少台|几台|平均|中位数|分布|各品牌|各品类|按品牌|"
-            r"最强|最弱|最贵|最便宜|排行|排名|占比|统计|对比一下各", _t))
-        # 「推荐几台」「换个几台」里的「几台」是量词，不是统计
-        #
-        # 🔴 2026-11-28 补：**装机动作也要否决**。
-        #    「预算8000有几台能配」→ _hit_stat 命中「几台」，
-        #    但用户要的是装机方案（"能配"），不是统计库容量。
-        #    这和 2026-11-23 修「推荐几台」是同一类问题的延伸 ——
-        #    当时只想到"推荐"，没想到"装机"。
-        _is_recommend = bool(re.search(
-            r"推荐|推几台|给几台|来几台|看几台|挑几台|选几台|"
-            r"换[一台两三四五六七八九十]|再来|再给|放宽|"
-            r"帮我找|给我找|列几台|来几款|推荐几款|"
-            r"(配|装)[得能下起出]|能(配|装)|配得出|装得下|"
-            r"配[^。！？，,]{0,4}(电脑|主机|整机|机子|一套)|装机|组装", _t))
-        _want_analyze = _hit_stat and not _is_recommend
+    _want_analyze = _wants_analyze(user_text)
     if _want_analyze:
         try:
             import analyze as _an
@@ -6243,24 +6307,7 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
     # 弃权之后没有任何人接手，就顺着落到 on_current 用旧 focus 答了。
     ghost = unmatched_model_name(user_text)
     if ghost and not want_switch:
-        # 显示时保留用户原来的大小写写法（"ThinkBook 14" 比 "THINKBOOK14" 好看）
-        shown = re.search(r"[A-Za-z][A-Za-z0-9 ]{2,18}", user_text or "")
-        shown = shown.group(0).strip() if shown else ghost
-        # 🔴 这里原来写死「22 台」，v0.4 起池子是 100 台 —— 数字必须跟着池子走，
-        #   写死就会在用户面前报错数（而且是最容易当场被抓的那种错）。
-        n_all = len(_pool_offers_for_lookup())
-        reply = ("库里没采到这台 —— 你说的「%s」不在我这份数据里，"
-                 "我不认识它的配置和价格，硬答就是编。\n"
-                 "我现在能查的是这 %d 台（京东在售、有到手价和配置记录的）。"
-                 "你可以换个型号问我，或者告诉我预算和用途，我从库里给你挑。"
-                 % (shown, n_all))
-        return {"stage": "compare", "slots": dict(known or {}), "reply": reply,
-                "focus": focus, "focusName": None,
-                "questions": [], "warnings": [],
-                "dataAsOf": core.data_as_of(),
-                "outside_products": [], "untraceable_numbers": [],
-                "fabricated_words": [], "reason": "库里无此型号：" + ghost}
-
+        return _handle_ghost(ghost, known, focus, user_text)
     named = match_named_model(user_text)
     if named and (not focus or named["id"] != focus):
         # named 是库里那台，不是当前 focus —— 用户切换了讨论对象。

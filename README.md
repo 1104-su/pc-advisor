@@ -3,10 +3,10 @@
 > 用户说清预算和用途，系统给出一台具体机型、到手价，以及这台机器在**你这个用途下的短板**。
 > 核心不是"信息量大"，是**可核对**：回答里每个数字都能追回数据或用户原话，追不回去的会被出口审计拦下重写。
 
-当前数据：**223 台**可推荐机型（243 台机型池，其中 162 台有第三方跑分）
+当前数据：**228 台**可推荐机型（236 台机型池，其中 162 台有第三方跑分）
 · 装机配件 **465 个**（9 类）· 数据快照 2026-11-02
 
-**模型**：基于 Qwen3-4B-Instruct 做 LoRA 微调（`route-v8`），路由层意图判断准确率 **97.3%**（对抗测试 146/150）
+**模型**：基于 Qwen3-4B-Instruct-2507 做 LoRA 微调（`route-v10`），意图路由在 **163 条真实保持集**上 **93.9%**（模型裸分 92.0%）
 
 ---
 
@@ -16,7 +16,7 @@
 |---|---|
 | `tools/agent/` | **主产品**：对话式选机助手（`core.py` 排序内核 + `agent.py` 组装与审计 + `server.py` + `index.html`） |
 | `data/` | 所有子系统的数据源。**只读**，见 [CONTRIBUTING](CONTRIBUTING.md) |
-| `tools/pick.py` 等 | 另一个子系统：按专业静态匹配（243 台 / 311 专业），与主产品不通用 |
+| `tools/pick.py` 等 | 另一个子系统：按专业静态匹配（236 台 / 311 专业），与主产品不通用 |
 | 根目录 `.html` | 数据看板 / 行情页，只读展示 |
 | `docs/` | PRD、部署协作、数据口径、历史归档 |
 
@@ -48,36 +48,36 @@
 
 ### 模型准备（重要）
 
-本系统用微调后的 `route-v8` 模型。有两种方式：
+本系统用微调后的 `route-v10` 模型。有两种方式：
 
-**方式 A：直接用基座（最快，准确率 84%）**
+**方式 A：直接用基座（最快，无需下载，准确率约 72%）**
 
 ```bash
 ollama pull qwen3.5-4b
 ```
 
-**方式 B：用微调后的 v5（准确率 88%）**
+**方式 B：用微调后的 v10（准确率 93.9%）**
 
-模型文件较大（8 GB），未入库。需要时联系维护者获取 `route-v5-official.gguf`，然后：
+模型文件较大（4.3 GB，q8_0 量化），未入库。需要时联系维护者获取 `route-v10-q8.gguf`，然后：
 
 ```bash
-# 1. 把 GGUF 放到 E:\models\route-v5-official.gguf
+# 1. 把 GGUF 放到 E:\models\route-v10-q8.gguf
 # 2. 用仓库里的 Modelfile 导入
 cd E:\models
-ollama create route-v5 -f Modelfile-v5
+ollama create route-v10-q8 -f Modelfile-v10-q8
 
 # 3. 验证
-ollama list   # 应看到 route-v5:latest
+ollama list   # 应看到 route-v10-q8:latest
 ```
 
-> `Modelfile-v5` 模板见 `docs/归档-20261124/GGUF转换成功.md`。
-> **不导入 v5 也能跑** —— 系统会自动降级到基座。
+> `Modelfile-v10-q8` 模板见 `E:\models\Modelfile-v10-q8`。
+> **不导入 v10 也能跑** —— 系统会自动降级到基座。
 
 ### 环境变量
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `MODEL` | `route-v5` | Ollama 里的模型名（没有 v5 就设为 `qwen3.5-4b`） |
+| `MODEL` | `route-v10-q8` | Ollama 里的模型名（没有就设为 `qwen3.5-4b`） |
 | `OLLAMA_URL` | `http://127.0.0.1:11434/api/chat` | 模型地址（Ollama 不在本机时改这里） |
 | `PORT` | `7860` | 端口 |
 | `HOST` | 空 | `0.0.0.0` = 允许外部访问 |
@@ -87,7 +87,7 @@ ollama list   # 应看到 route-v5:latest
 # 例：让别人连、且要访问码
 ACCESS_CODE=mycode123 python server.py --lan
 
-# 例：没有 v5 模型，用基座
+# 例：没有 v10 模型，用基座
 MODEL=qwen3.5-4b python server.py
 ```
 
@@ -190,7 +190,7 @@ uid（谁问的）· text · stage · slots · reply · warnings · issues · ms
 
 | 项 | 数量 |
 |---|---:|
-| 路由层训练集 | **553 条**（其中 158 条带思维链，29%） |
+| 路由层训练集 | **1926 条**（其中 490 条带思维链，25%） |
 | 路由层评估集 | 71 条 |
 | 意图分布 | ask_current 190 / state_range 127 / state_new_need 96 / refuse_switch 50 / **analyze 49** / list_others 26 / unknown 15 |
 
@@ -217,7 +217,21 @@ python run_all_tests.py --fast    # 只跑不依赖模型的（约 30 秒）
 python run_all_tests.py --only test_scope,test_analyze
 ```
 
-**当前基线**：23 个测试，其中 18 个全绿，5 个有已知存量失败。
+**当前基线**：25 个测试，其中 20 个全绿，5 个有已知存量失败。
+
+核心 10 个回归（每次改代码必跑）：
+```
+test_scope        18/18   机型池范围与计数
+test_weight       28/28   重量单一来源（W8 结构性检查）
+test_source       64/64   数字可追溯
+test_analyze      27/27   统计分析
+test_multiturn    全绿    多轮上下文
+test_named       124/124  机型名匹配
+test_neg         144/144  编造拦截
+test_intent       73/73   意图分类
+test_build_pc     58 项   装机方案（硬件约束/预算贴合/追问）
+test_run_snapshot 71/71   _run 行为快照（拆代码后必跑）
+```
 
 单跑某个测试：
 
@@ -293,22 +307,22 @@ Get-Process -Name 'ollama','llama-server','ollama app' -ErrorAction SilentlyCont
 
 # ④ 训练（这个 env 必须加，否则显存碎片化 OOM）
 $env:PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True'
-& $py train_route_lora.py --out lora_v6
+& $py train_route_lora.py --out lora_out_v10
 ```
 
 ### 部署（adapter → Ollama）
 
 ```powershell
 # ① 合并 adapter 到基座（CPU，约 40 秒）
-& $py merge_lora.py --adapter lora_v6
+& $py merge_lora.py --adapter lora_out_v10 --out 'E:\models\route-v10-merged'
 
 # ② 转 GGUF（需要 llama.cpp 的 convert_hf_to_gguf.py）
-& $py convert_hf_to_gguf.py 'E:\models\Qwen3-4B-Instruct-2507-lora_v6' `
-    --outfile 'E:\models\route-v6.gguf' --outtype f16
+& $py convert_hf_to_gguf.py 'E:\models\route-v10-merged' `
+    --outfile 'E:\models\route-v10-q8.gguf' --outtype q8_0
 
 # ③ 导入 Ollama
 cd E:\models
-ollama create route-v6 -f Modelfile-v5
+ollama create route-v10-q8 -f Modelfile-v10-q8
 ```
 
 ### 三条铁律（三次事故换来的）
@@ -329,7 +343,7 @@ ollama create route-v6 -f Modelfile-v5
 |---|---|---|
 | 「啊啊啊」判成 `refuse_switch` | 无意义输入处理不对 | 已知，`unknown` 样本仅 15 条 |
 | 「这个价算什么水平」判成 `state_range` | 应走 `ask_current` | 已知，影响有限 |
-| 判据泄漏（特定场景） | 回答里泄漏内部指令 | 已知，v5 引入 |
+| 判据泄漏 | 回答里泄漏内部指令 | 已修（v10）：整段泄漏检测 + 纯数据兜底 |
 | 带 CoT 时推理 1.6-2.2 秒 | 对话略有延迟 | 可接受 |
 | `num_ctx 8192` 占显存 7.8 GB | 接近满载 | 建议降到 4096 |
 
@@ -353,6 +367,9 @@ ollama create route-v6 -f Modelfile-v5
 | 11-24 | v5 训练成功 88.0%，`analyze` 意图学到 |
 | 11-24 | GGUF 转换：自写失败 → 官方脚本成功 |
 | 11-24 | v5 部署到 Ollama，速度提升 8-14 倍 |
+| 11-27 | v9 训练：1831 条数据集，eval_loss 0.086；挖出「保持集 system prompt 不一致」导致评估结果失真的 bug |
+| 11-28 | 修 31 组同名机型（链接串机器）、补 10 台 ZOL 链接、多轮对话审计通过 |
+| 11-29 | v10 训练：unknown 类 56.5% → 95.7%，总体 93.9%；新增装机测试 58 项、`_run` 行为快照；修「全部超预算推最贵」和「链接嵌套串机器」两个 bug |
 
 **三条可写的论文素材**：
 
