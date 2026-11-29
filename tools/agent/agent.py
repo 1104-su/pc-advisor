@@ -4230,6 +4230,8 @@ def extract_slots(user_text):
     s = normalize_slots(s)
     s = guard_budget(s, user_text)
     s = guard_purpose(s, user_text)
+    # 🔴 2026-11-29：**cat 也要守**。仅凭用途反推 gaming/desktop 要清掉。
+    s = guard_cat(s, user_text)
     return s, None
 
 
@@ -4602,6 +4604,97 @@ def guard_purpose(s, user_text):
         s["_gaming_stripped"] = True
     return s
 
+
+
+# 用户明说品类的词（与 CAT_EXPLICIT 同源，这里不重复定义，直接用）
+_MOVE_HINT = re.compile(
+    r"带出去|带着走|背去|背着|带走|便携|轻便|上下班|通勤|教室|图书馆|出差|"
+    r"不带走|放家里|桌面上用|固定用")
+
+
+def guard_cat(s, user_text):
+    """挡住「仅凭用途反推品类」—— SLOT_SYS 规则第 4 条。
+
+    🔴 2026-11-29 新增。test_slot_hard 抓到线上仍错的样本：
+
+        R12「宿舍里打游戏用，不带走」→ cat=gaming（期望 None）
+        R13「主要剪 4K，要能扛」    → cat=desktop（期望 None）
+
+    SLOT_SYS 里写着：
+        「不要仅凭用途（打游戏/剪视频/写代码/办公）反推成 gaming 或 desktop
+          —— 用途和品类是两件事，替用户定品类会让他以为你没听懂。」
+
+    但模型违反了，而 normalize_slots / guard_budget / guard_purpose
+    三道守卫都不管 cat，于是错误直接流到线上。
+
+    **为什么这条重要**：用户说「宿舍打游戏」，系统定成游戏本，
+    但他可能想要更便宜的台式。替用户定品类 = 后面他说「太贵了」
+    才发现被限死在游戏本里。
+
+    判据（只挡高风险反推，不碰已经验证对的行为）：
+      模型给了 gaming / desktop，但句子里
+        ① 没有明说品类词
+        ② 没有移动需求词（移动 → gaming/desktop 都说不通，模型该给 thin）
+        ③ 没有排除某类的词
+      → 清成 None
+
+    ⚠️ 不动 thin：项目历史上「办公→thin」是既定行为，
+       R15「就是普通办公」期望 thin 就是证据。只挡 gaming/desktop 这两种。
+    """
+    cat = (s or {}).get("cat")
+    if cat not in ("gaming", "desktop"):
+        return s
+
+    t = user_text or ""
+
+    # ① 明说品类词 → 尊重模型
+    try:
+        if CAT_EXPLICIT.search(t) or CAT_FORM_EXPLICIT.search(t):
+            return s
+    except Exception:
+        pass
+
+    # ①b 🔴 2026-11-29 补：**组装/装机 = 明说了台式**。
+    #
+    #    回归（快照抓到）：'组装一台剪辑用的，预算12000'
+    #    → cat 'desktop' 被误清成 None。
+    #
+    #    为什么这等价于明说品类：装机只对台式有意义，
+    #    笔记本不能自己组装。所以「组装一台」「装机」「攒机」
+    #    这类动作词出现，就说明用户在要台式。
+    if re.search(r"组装|装机|攒机|配一台|配个|自己配|散件", t):
+        return s
+
+    # ①c 🔴 2026-11-29 补：**点名具体型号 = 明说品类**。
+    #
+    #    回归（快照抓到）：'拯救者Y9000P怎么样' → cat 'gaming' 被误清成 None。
+    #
+    #    用户点了库里某台机型，那台自己带品类（拯救者=游戏本，小新=轻薄本）。
+    #    模型按型号给出的 cat 是有依据的，不该清。
+    # 不依赖机型匹配（用户说「拯救者Y9000P」，池子叫「拯救者 Y9000P 2026」，
+    # 精确匹配会失败）。直接用品牌/系列词 —— 它们本身就带品类属性。
+    if re.search(r"拯救者|小新|天选|暗影精灵|蛟龙|极光|苍龙|耀世|"
+                 r"无畏|灵越|战66|MateBook|MagicBook|MacBook|"
+                 r"ThinkPad|ThinkBook|掠夺者|猎刃|将星|隐星|斗战者", t, re.I):
+        return s
+
+    # ② 有移动需求 → 该是 thin，不该是 gaming/desktop
+    if _MOVE_HINT.search(t):
+        s = dict(s)
+        s["cat"] = None
+        s["_cat_dropped"] = cat
+        return s
+
+    # ③ 有明确排除 → 让下游规则处理，不在这里清
+    if re.search(r"不要(游戏本|台式)|别(推)?(游戏本|台式)|太重", t):
+        return s
+
+    # ④ 其余情况：仅凭用途反推 → 清掉
+    if not re.search(r"游戏本|台式机?|主机|整机|笔记本|轻薄本", t):
+        s = dict(s)
+        s["cat"] = None
+        s["_cat_dropped"] = cat
+    return s
 
 def guard_budget(s, user_text):
     """预算必须能在用户原话里找到出处。找不到就置空，让它去问，而不是编一个。"""
