@@ -8671,7 +8671,22 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
         except Exception:
             pass
     if _want_list and not _brand_switch:
-        base = known if (known and core.ready_for_recommendation(known)) else slots
+        # 🔴 2026-11-30：**品类变了就不能用旧 known 排序**。
+        #
+        #    实测：「同样的要求笔记本推荐几台」（上一轮是台式机）
+        #      extract_slots 正确抽出 cat='thin'
+        #      但这里用 known（desktop）排 → 出的还是台式机方案
+        #
+        #    判据：本轮 slots.cat 有值且和 known 不同 → 用 slots。
+        _cat_changed_here = bool(
+            slots.get("cat") and known and known.get("cat")
+            and slots["cat"] != known["cat"])
+        if _cat_changed_here:
+            # 品类变了 → 合并：known 补缺字段，但品类用本轮的
+            base = dict(known or {})
+            base.update({k: v for k, v in (slots or {}).items() if v})
+        else:
+            base = known if (known and core.ready_for_recommendation(known)) else slots
         if core.ready_for_recommendation(base):
             _res = core.build_recommendation(base)
             _rest = (_res.get("ranked") or [])[1:]
