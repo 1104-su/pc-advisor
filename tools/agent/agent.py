@@ -3495,6 +3495,7 @@ def answer_followup(user_text, m, asked_topics=None):
 
     if any(a1.values()):
         why = []
+        soft_notes = []   # B 类：只记录不改写（2026-11-30）
         if a1["stretch"]:
             why.append("把「一年上门保修」这项服务说成了保修期")
         if a1["tangent"]:
@@ -3510,26 +3511,23 @@ def answer_followup(user_text, m, asked_topics=None):
                 "「%s」是**%s** 的信息，不是这台 %s 的 —— "
                 "你把这台没有的东西说成它有，比编造更糟"
                 % (a1["foreign"]["frag"], a1["foreign"]["from"], m["name"]))
+        # 🔴 2026-11-30：**降级为只记录，不再触发重写**（用户要求）。
+        #
+        #    「属于中高端轻薄本」「颜色够准」是**模型对数据的理解**，
+        #    不是编造。逼它"只报参数"会让回答退化成参数表 ——
+        #    这正是用户说的「很生硬，都成套路了」。
+        #
+        #    仍然记录（soft_notes），供观察和后续训练标注。
         if a1["praise"]:
-            why.append(
-                "「%s」是**评价**，不是参数 —— 这台库里**没人写过优缺点**，"
-                "你替它下了结论。观感（细腻/通透/跟手）、定位（就是高端商务本）、"
-                "保值率、划算不划算，这些库里一个字都没有，一个都不许说。"
-                "只报参数，不要解释数据来源" % a1["praise"])
+            soft_notes.append("praise:" + str(a1["praise"]))
         if a1["pitch"]:
             why.append(
                 "你把**另一台型号**当成了这台的卖点或坑 —— 数据里那条讲的是别的机器，"
                 "搬到这台头上等于偷偷换了推荐对象。用户问的是 %s，"
                 "不许拿别的机型来比较、更不许说「更值得看」" % m["name"])
+        # 2026-11-30：vague 同样降级（「中规中矩」是模型的判断，不是编造）
         if a1.get("vague"):
-            why.append(
-                "「%s」是**凭定位猜的结论**，不是数据 —— "
-                "库里没有任何散热/性能实测。这类泛泛评价（中规中矩/符合预期/"
-                "核心优势/能维持）读起来像实测，用户会当真。"
-                "只能说数据里有的（散热系统描述、TDP/TGP、厚度），"
-                "然后明说实测表现判断不了。"
-                % a1["vague"])
-
+            soft_notes.append("vague:" + str(a1["vague"]))
         # 🔴 2026-11-18：把当前这台说成别的品牌
         if a1.get("brand"):
             why.append(
@@ -6574,6 +6572,26 @@ def compose(user_text, result):
              "数据：" + json.dumps(slim, ensure_ascii=False) + "\n\n用户问：" + user_text}]
     txt = chat(msgs, num_predict=260).strip()
 
+    # _RAW_MODE
+    # 🔴 2026-11-30：**裸模型模式**（用户要求「抛弃规则用裸的微调过的模型测试」）。
+    #
+    #    WB_RAW=1 时直接返回模型原话，跳过后面所有改写：
+    #      · check_fabrication 命中就重写一次
+    #      · verify_answer 拦截不可追溯的数字
+    #      · _praise_no_review 拦评价
+    #      · _too_thin 兜底
+    #
+    #    保留：机型链接（前端渲染需要，不算改写内容）
+    #    保留：数据计算（推荐哪台、多少钱 —— 在进 compose 之前就定了）
+    #
+    #    用途：对比「有规则 vs 无规则」哪个好，判断某条规则该留还是该删。
+    if os.environ.get("WB_RAW") and txt:
+        try:
+            _raw_out = _linkify_models(txt)
+        except Exception:
+            _raw_out = txt
+        return _raw_out, []
+
     corpus = _data_corpus(result)
     full_corpus = _corpus_all(result)
 
@@ -6620,6 +6638,7 @@ def compose(user_text, result):
     if _hit(a1):
         # 命中编造词 / 数据外数字 / 超证据断言 / 超预算自相矛盾 / 跨品类越界 → 带违规清单重写一次
         why = []
+        soft_notes = []   # B 类：只记录不改写（2026-11-30）
         if a1["bad"]:
             why.append("写了数据里没有的内容（" + "、".join(a1["bad"]) + "）")
         if a1["untr"]:
@@ -6650,20 +6669,15 @@ def compose(user_text, result):
         if a1["outscope"]:
             why.append("提到了库里没有的品类（" + a1["outscope"] + "）—— "
                        "这轮只谈电脑本身，手机、平板、工作站都不要提")
+        # 🔴 2026-11-30：**降级为只记录**（用户要求：保留模型对机器的认知）。
+        #
+        #    「属于中高端轻薄本」「颜色够准」是模型读懂数据后的判断，
+        #    不是编造。逼它只报参数 → 回答退化成参数表 → 用户说"生硬"。
         if a1["praise"]:
-            why.append("这台**没人写过优缺点**，你却说了「" + a1["praise"] + "」这种评价话 —— "
-                       "只报配置和价格，"
-                       "不许说「高达」「首选」「得满分」「值得买」这类判断，"
-                       "也不要解释数据来源")
+            soft_notes.append("praise:" + str(a1["praise"]))
+        # 2026-11-30：vague 同样降级（「中规中矩」是判断，不是编造）
         if a1.get("vague"):
-            why.append(
-                "「%s」是**凭定位猜的结论**，不是数据 —— "
-                "库里没有任何散热/性能实测。这类泛泛评价（中规中矩/符合预期/"
-                "核心优势/能维持）读起来像实测，用户会当真。"
-                "只能说数据里有的（散热系统描述、TDP/TGP、厚度），"
-                "然后明说实测表现判断不了。"
-                % a1["vague"])
-
+            soft_notes.append("vague:" + str(a1["vague"]))
         if a1.get("power"):
             why.append("你推测了**整机功耗**或对「限电够不够」下了结论 —— "
                        "库里没有整机功耗和实测瓦数，"
@@ -7492,7 +7506,24 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
     try:
         _db_reply = _try_db_query(user_text)
         if _db_reply:
-            return {"stage": "analyze", "slots": {}, "reply": _db_reply,
+            # 2026-11-30：记住查询条件，让下一轮承接时能找到上下文。
+            # 实测：列了 94 台联想后说「这些链接我想能点击」→
+            # 因为 slots 空、找不到"刚才列的是联想"→ 追问品类（连续三次）。
+            _db_ctx = {}
+            try:
+                _bc = _db_brand_of(user_text)
+                if _bc:
+                    _db_ctx["_dbBrand"] = _bc
+                _cc, _cn = _db_cat_of(user_text)
+                if _cc:
+                    _db_ctx["_dbCat"] = list(_cc)
+                _fk = _DB_FIELD.search(user_text or "")
+                if _fk:
+                    _db_ctx["_dbField"] = _fk.group(0)
+            except Exception:
+                pass
+            return {"stage": "analyze", "slots": dict(_db_ctx),
+                    "reply": _db_reply, "known": dict(_db_ctx),
                     "questions": [], "warnings": [],
                     "focus": None, "focusName": None}
     except Exception:
@@ -7515,8 +7546,11 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
         if _is_want_all:
             _ctx_hint = ""
             _kn = known or {}
+            # 查库留下的品牌上下文优先
+            if _kn.get("_dbBrand") and not _ctx_hint:
+                _ctx_hint = _kn["_dbBrand"]
             # 从上一轮 focusName / 已知品类里找系列线索
-            if (last_stage or "") in ("clarify", "followup", "fit"):
+            if (last_stage or "") in ("clarify", "followup", "fit", "analyze", "compare"):
                 _fn = _kn.get("_lastFocusName") or ""
                 if _fn:
                     _ctx_hint = _fn
@@ -7528,6 +7562,39 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
                                "desktop": None}.get(_c)
                     _ctx_hint = _series or ""
             if _ctx_hint:
+                # 🔴 2026-11-30：**品牌上下文要单独处理**（用户实测）。
+                #    _ctx_hint 可能是「联想」这种品牌名，不是「拯救者」这种系列名。
+                #    _family_variants 只认系列，品牌会返回 0 台 → 承接失败 → 追问。
+                _db_brand_ctx = None
+                if _ctx_hint:
+                    for _bctx in _DB_BRANDS:
+                        if _bctx.lower() == _ctx_hint.lower():
+                            _db_brand_ctx = _bctx
+                            break
+                if _db_brand_ctx:
+                    _bpool = _pool_offers_for_lookup(None)
+                    _bhit = [o for o in _bpool
+                             if _db_brand_ctx.lower() in (o.get("brand") or "").lower()]
+                    if len(_bhit) >= 2:
+                        _brows = ["| 机型 | 到手价 | 配置 |", "|---|---|---|"]
+                        for _bo in _bhit[:15]:
+                            _bn = _bo.get("name") or ""
+                            _bu = _bo.get("url") or ""
+                            _bc2 = ("[%s](%s)" % (_bn, _bu)) if _bu else _bn
+                            _bp = _bo.get("price")
+                            _bs = (_bo.get("spec") or "")[:40].replace("|", "/")
+                            _brows.append("| %s | %s | %s |"
+                                           % (_bc2,
+                                              ("¥" + _money(_bp)) if _bp else "—",
+                                              _bs or "—"))
+                        _bmore = ("（共 %d 台，先列前 %d 台）"
+                                  % (len(_bhit), 15) if len(_bhit) > 15 else "")
+                        return {"stage": "analyze", "slots": dict(_kn),
+                                "reply": "库里%s机型 %d 台%s：\n\n%s"
+                                         % (_db_brand_ctx, len(_bhit), _bmore,
+                                            "\n".join(_brows)),
+                                "questions": [], "warnings": [],
+                                "focus": None, "focusName": None}
                 _a2, _it2 = _family_variants(_ctx_hint, min_n=1, max_n=999)
                 # ⚠️ 必须**按型号族去重**，否则和第 1 轮的数字对不上：
                 #    第 1 轮说「6 个版本」（_family_clarify_reply 按族去重），
