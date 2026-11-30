@@ -3959,6 +3959,32 @@ _SCRUB_STAGES = ("recommend", "fit", "followup", "compare",
                  "exhausted", "build_pc", "build_followup")
 
 
+# 🔴 2026-11-30：**承接语**（用户在回答上一轮的"要哪一个"）。
+#
+#    实测 15:04：
+#      「库里的拯救者机型列出我看看」→ 列出 6 个版本，问「你要哪一个？」
+#      「全部」                    → 「预算大概多少？」← 跑题
+#
+#    「全部」不是新需求，是在说"刚才那 6 个都列给我"。
+_WANT_ALL_PAT = re.compile(
+    r"^\s*(全部|全要|都要|都看|都行|都给我|一个个|一个一个|"
+    r"所有的?|全列|列全|全部列出?|完整的?)\s*[。！!.~～]?\s*$")
+
+# 🔴 2026-11-30：**动词型承接语**（用户实测 15:47-15:48）。
+#
+#    用户连续说了两次，系统都没接住：
+#      「详细数据都列举出来我看看」→ 「是笔记本还是台式？」✗
+#      「都列出来」               → 「是笔记本还是台式？」✗
+#
+#    上一版只认「全部/都要」这类**光杆词**，
+#    实际用户说的是「都列出来」这种**带动词**的表达。
+#
+#    判据：范围词（都/全部/详细/所有）+ 动作词（列/说/展开/看/给）
+_WANT_ALL_VERB = re.compile(
+    r"(都|全部|所有|详细|完整|逐条|一条条).{0,4}"
+    r"(列|说|展开|给|看|显示|发|报|讲)")
+
+
 def _family_variants(text, min_n=2, max_n=6):
     """用户点名的型号系列，在池子里有哪几台不同版本。
 
@@ -4078,6 +4104,38 @@ def _token_family_variants(text, min_n=2, max_n=8):
     plain = [n for n in names_ns if "（" not in n and "(" not in n]
     _disp = plain[0] if plain else (names_ns[0] if names_ns else top_fam)
     return _disp.strip(), group[:max_n]
+
+def _family_summary(alias, items):
+    """把一个系列按型号族分组，返回 (总组数, [(展示名, 台数, 最低价, 最高价)])
+
+    🔴 2026-11-30：**统一统计口径**。
+
+      问题：同一个「库里有哪些拯救者」，
+        第 1 轮说「6 个版本」，第 2 轮说「9 个型号」—— 数字对不上。
+
+      根因：两处各自实现分组，限制不同。
+      修法：都调这一个函数。
+
+    「型号族」由 `_model_family_key` 定义（去配置括号/品牌前缀/年份）：
+        「拯救者 Y9000P 2026」和「联想拯救者Y9000P（i9-...）」→ 同族
+    """
+    groups = {}
+    for x in (items or []):
+        fk = _model_family_key(x.get("name")) or (x.get("name") or "")
+        groups.setdefault(fk, []).append(x)
+
+    rows = []
+    for fk, xs in groups.items():
+        ps = sorted(x.get("price") or 0 for x in xs if x.get("price"))
+        nm = (xs[0].get("name") or "")
+        nm = re.sub(r"（[^）]*）", "", nm)
+        nm = re.sub(r"\([^)]*\)", "", nm).strip()
+        rows.append((nm, len(xs), ps[0] if ps else 0, ps[-1] if ps else 0))
+
+    # 按最低价降序（贵的在前，和现有习惯一致）
+    rows.sort(key=lambda r: -r[2])
+    return len(groups), rows
+
 
 def _family_clarify_reply(alias, items):
     """把「有多个版本」说清楚。只陈述数据，不推荐。"""
@@ -4207,8 +4265,12 @@ def _family_clarify_reply(alias, items):
         if len(lines) > 4:
             body += "，另有 %d 个" % (len(lines) - 4)
 
-    return ("「%s」库里有 %d 个版本，%s 到 %s：%s。你要哪一个？"
-            % (_base, len(items), "¥" + _money(lo),
+    # ⚠️ 2026-11-30：**统计口径要和「全部」那条一致**。
+    #    原来用 len(items)（去重前的台数），
+    #    「全部」用型号族组数 → 两轮数字对不上（6 vs 9）。
+    _n_groups, _ = _family_summary(_base, items)
+    return ("「%s」库里有 %d 个型号，%s 到 %s：%s。你要哪个？"
+            % (_base, _n_groups, "¥" + _money(lo),
                "¥" + _money(hi), body))
 
 
@@ -6962,7 +7024,36 @@ _DB_WANT_LIST = re.compile(
 _DB_EXIST_Q = re.compile(r"(有没有|是否有).{0,10}(吗|呢)|有.{0,10}(的机器|的机型)吗")
 
 
-def _db_field_stats(field_pat):
+# 🔴 2026-11-30：**查库要尊重品类词**（用户实测）。
+#
+#    「列出库里所有台式机的显卡规格让我看看」
+#    → 库里 117 台有显卡记录（笔记本+台式全算）
+#
+#    用户明确说了"台式机"，统计却混在一起。
+_DB_CAT_FILTER = re.compile(
+    r"(台式机?|主机|整机|DIY)|"
+    r"(游戏本)|"
+    r"(轻薄本|笔记本)|"
+    r"(内存条|固态|硬盘|升级件)")
+
+
+def _db_cat_of(text):
+    """从句子提取品类要求，返回 (cat 集合, 品类中文名)。"""
+    t = text or ""
+    if re.search(r"台式机?|主机|整机", t) and not re.search(r"笔记本|轻薄本", t):
+        return {"desktop"}, "台式机"
+    if re.search(r"游戏本", t):
+        return {"gaming"}, "游戏本"
+    if re.search(r"轻薄本", t):
+        return {"thin"}, "轻薄本"
+    if re.search(r"笔记本", t) and not re.search(r"台式", t):
+        return {"thin", "gaming"}, "笔记本"
+    if re.search(r"内存条|固态|硬盘|升级件", t):
+        return {"upgrade"}, "升级件"
+    return None, ""
+
+
+def _db_field_stats(field_pat, cats=None):
     """统计库里某字段的分布，返回 [(值, 台数), ...] 降序。
 
     ⚠️ 数据字段类型不统一（踩过）：
@@ -6993,6 +7084,9 @@ def _db_field_stats(field_pat):
 
     c = _C()
     for o in pool:
+        # 品类过滤（用户说了"台式机"就只统计台式机）
+        if cats and o.get("cat") not in cats:
+            continue
         spec = o.get("spec") or ""
         v = ""
         if is_gpu:
@@ -7041,8 +7135,19 @@ def _try_db_query(text):
     t = text or ""
 
     # 范围：有「库里」字样，或者是明确的存在性+规格问法
+    # 🔴 2026-11-30：**范围词不只「库里」**（用户实测）。
+    #
+    #    「笔记本里有哪些显卡」→ 不拦（缺「库里」这个锚）
+    #    「游戏本里有什么显卡」→ 同上
+    #
+    #    但「笔记本里」「游戏本里」同样是明确的数据范围。
+    _DB_SCOPE_CAT = re.compile(
+        r"(笔记本|台式机?|游戏本|轻薄本|主机|整机|库里|数据库)"
+        r".{0,3}(里|中|的|呢|，|,|\s)")
     _has_scope = bool(
-        _DB_SCOPE.search(t) or re.search(r"库.{0,2}(有哪些|有什么|有没有)", t))
+        _DB_SCOPE.search(t)
+        or re.search(r"库.{0,2}(有哪些|有什么|有没有)", t)
+        or _DB_SCOPE_CAT.search(t))
     _spec_kw = re.search(
         r"(RTX\s*\d{4}|GTX\s*\d{3,4}|RX\s*\d{4}|MX\s*\d{3}|"
         r"i[3579]\s*-?\s*\d{4,5}\w*|R[3579]\s*\w+|"
@@ -7093,13 +7198,16 @@ def _try_db_query(text):
     m = _DB_FIELD.search(t)
     if m:
         field = m.group(0)
-        stats = _db_field_stats(field)
+        _cats, _cat_name = _db_cat_of(t)
+        stats = _db_field_stats(field, cats=_cats)
         if stats:
             total = sum(n for _, n in stats)
             body = "、".join("%s %d 台" % (v, n) for v, n in stats[:8])
-            return ("库里 %d 台有 %s 记录，分布（前 %d）：%s。"
-                    % (total, field, min(8, len(stats)), body))
-        return "库里这个字段还没有记录。"
+            _scope = ("%s里" % _cat_name) if _cat_name else "库里"
+            return ("%s %d 台有 %s 记录，分布（前 %d）：%s。"
+                    % (_scope, total, field, min(8, len(stats)), body))
+        _scope = ("%s里" % _cat_name) if _cat_name else "库里"
+        return "%s这个字段还没有记录。" % _scope
 
     return None
 
@@ -7128,6 +7236,70 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
             return {"stage": "analyze", "slots": {}, "reply": _db_reply,
                     "questions": [], "warnings": [],
                     "focus": None, "focusName": None}
+    except Exception:
+        pass
+
+    # 🔴 2026-11-30：**「全部」承接上一轮的"列版本"追问**。
+    #
+    #    实测：上一轮列出「拯救者」6 个版本并问「你要哪一个？」
+    #    用户说「全部」→ 系统却问「预算大概多少？」
+    #
+    #    「全部」不是新需求，是在说"刚才那 6 个都列给我"。
+    #
+    #    做法：上下文里有可定位的系列线索 → 直接把该系列全部列出。
+    #    ⚠️ 上下文不够时不猜，照常追问。
+    try:
+        _is_want_all = bool(
+            _WANT_ALL_PAT.match(user_text or "")
+            or _WANT_ALL_VERB.search(user_text or ""))
+        if _is_want_all:
+            _ctx_hint = ""
+            _kn = known or {}
+            # 从上一轮 focusName / 已知品类里找系列线索
+            if (last_stage or "") in ("clarify", "followup", "fit"):
+                _fn = _kn.get("_lastFocusName") or ""
+                if _fn:
+                    _ctx_hint = _fn
+            if not _ctx_hint:
+                # 退回：用 known 里的品类反查（gaming → 游戏本系列）
+                _c = _kn.get("cat")
+                if _c:
+                    _series = {"gaming": "拯救者", "thin": None,
+                               "desktop": None}.get(_c)
+                    _ctx_hint = _series or ""
+            if _ctx_hint:
+                _a2, _it2 = _family_variants(_ctx_hint, min_n=1, max_n=999)
+                # ⚠️ 必须**按型号族去重**，否则和第 1 轮的数字对不上：
+                #    第 1 轮说「6 个版本」（_family_clarify_reply 按族去重），
+                #    这里如果列全部配置就是 39 台 —— 用户会觉得数字不对。
+                _groups = {}
+                for _x in (_it2 or []):
+                    _fk = _model_family_key(_x.get("name")) or (_x.get("name") or "")
+                    _groups.setdefault(_fk, []).append(_x)
+                if _a2 and len(_groups) >= 2:
+                    _rows = []
+                    _sorted_g = sorted(
+                        _groups.items(),
+                        key=lambda kv: -(kv[1][0].get("price") or 0))
+                    for _i3, (_fk, _xs) in enumerate(_sorted_g, 1):
+                        _ps = sorted(x.get("price") or 0
+                                     for x in _xs if x.get("price"))
+                        _nm0 = (_xs[0].get("name") or "")
+                        _nm0 = re.sub(r"（[^）]*）", "", _nm0)
+                        _nm0 = re.sub(r"\([^)]*\)", "", _nm0).strip()
+                        if len(_xs) == 1:
+                            _rows.append("%d. %s —— 到手 ¥%s"
+                                         % (_i3, _nm0,
+                                            _money(_ps[0]) if _ps else "?"))
+                        else:
+                            _rows.append("%d. %s —— %d 个配置，¥%s ~ ¥%s"
+                                         % (_i3, _nm0, len(_xs),
+                                            _money(_ps[0]), _money(_ps[-1])))
+                    return {"stage": "followup", "slots": dict(_kn),
+                            "reply": "「%s」全部 %d 个型号：\n%s\n想细看哪个，报型号名给我。"
+                                     % (_a2, len(_groups), "\n".join(_rows)),
+                            "questions": [], "warnings": [],
+                            "focus": None, "focusName": None}
     except Exception:
         pass
 
