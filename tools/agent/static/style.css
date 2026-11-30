@@ -192,6 +192,44 @@ body{
 .bubble li{margin-left:18px;font-size:13.2px;line-height:1.7;color:var(--ink2)}
 .bubble b{color:var(--ink)}
 .bubble a{color:var(--accent);text-decoration:none;border-bottom:1px solid var(--accent-line)}
+
+/* 🔴 2026-11-30：**结果卡片里的链接必须看起来像链接**（用户反馈"链接点不了"）。
+   诊断：HTML 是对的（<a href target=_blank>），但 CSS 只给 .bubble a 定了样式，
+   .ans 容器里的 <a> 继承正文颜色 —— 看不出能点，用户就以为点不了。
+   实测用户原话：「这些链接为啥不能点，给出一个可以跳转点击的不是文字的不好吗」 */
+.ans a,
+.ans-kv a,
+.ans-body a,
+.ans-hd a,
+.md-table a,
+.card a,
+.cmp a,
+.prose a{
+  color:var(--accent);
+  text-decoration:none;
+  border-bottom:1px solid var(--accent-line);
+  font-weight:600;
+  cursor:pointer;
+}
+.ans a:hover,
+.ans-kv a:hover,
+.ans-body a:hover,
+.md-table a:hover,
+.card a:hover,
+.prose a:hover{
+  border-bottom-width:2px;
+  color:var(--accent-d);
+}
+/* 机型名那一行的链接：字号和价格区分开，但要能看出可跳转 */
+.ans-kv .rv.nm a{font-weight:700}
+/* 外部链接小箭头，暗示"点了会跳走" */
+.ans a[target="_blank"]::after,
+.ans-kv a[target="_blank"]::after,
+.md-table a[target="_blank"]::after{
+  content:" ↗";
+  font-size:.85em;
+  opacity:.55;
+}
 .bubble a:hover{border-bottom-width:2px}
 
 /* ══════════════ 固定字段版回答卡（.ans）══════════════════════════

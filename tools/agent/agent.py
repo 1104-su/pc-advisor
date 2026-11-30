@@ -4009,6 +4009,17 @@ _WANT_ALL_VERB = re.compile(
     r"(都|全部|所有|详细|完整|逐条|一条条).{0,4}"
     r"(列|说|展开|给|看|显示|发|报|讲)")
 
+# 🔴 2026-11-30：**链接类承接语**（用户实测）。
+#
+#    21:17:06  「链接都发出来」      → 被当成新需求问品类
+#    21:18:51  「这些链接我想能点击」  → 同上
+#
+#    上一轮刚列了列表，用户这话是**延续**，不是新需求。
+_WANT_ALL_LINK = re.compile(
+    r"(链接|网址|url|地址).{0,6}(都|全部|所有|发|给|列|要|想)"
+    r"|(这些|那些|上面).{0,4}链接"
+    r"|想能点击|要能点|点了能跳|可以点")
+
 
 def _family_variants(text, min_n=2, max_n=6):
     """用户点名的型号系列，在池子里有哪几台不同版本。
@@ -7182,7 +7193,28 @@ def _db_cat_of(text):
     return None, ""
 
 
-def _db_field_stats(field_pat, cats=None):
+# 🔴 2026-11-30：**查库要支持品牌过滤**（用户实测）。
+#
+#    「列出库里所有联想品牌的电脑，附带链接」
+#    → 列了全部 200 台，没按「联想」过滤。
+#
+#    池子里品牌有：联想/华硕/惠普/戴尔/机械革命/华为/荣耀/微星/七彩虹…
+_DB_BRANDS = ("机械革命", "联想", "华硕", "惠普", "戴尔", "华为", "荣耀",
+              "小米", "红米", "Redmi", "神舟", "雷神", "宏碁", "acer",
+              "七彩虹", "微星", "MSI", "ThinkPad", "ThinkBook")
+
+
+def _db_brand_of(text):
+    """从句子提取品牌要求，返回品牌字符串或 None。"""
+    t = text or ""
+    for b in _DB_BRANDS:
+        if b.lower() in t.lower():
+            # 「联想」在池子里就是「联想」，直接返回
+            return b
+    return None
+
+
+def _db_field_stats(field_pat, cats=None, brand=None):
     """统计库里某字段的分布，返回 [(值, 台数), ...] 降序。
 
     ⚠️ 数据字段类型不统一（踩过）：
@@ -7215,6 +7247,9 @@ def _db_field_stats(field_pat, cats=None):
     for o in pool:
         # 品类过滤（用户说了"台式机"就只统计台式机）
         if cats and o.get("cat") not in cats:
+            continue
+        # 品牌过滤（用户说了"联想"就只统计联想）
+        if brand and brand.lower() not in (o.get("brand") or "").lower():
             continue
         spec = o.get("spec") or ""
         v = ""
@@ -7332,11 +7367,14 @@ def _try_db_query(text):
         except Exception:
             _pool2 = []
         _cats2, _cat_nm2 = _db_cat_of(t)
+        _brand2 = _db_brand_of(t)
         _picked = []
         for _o2 in _pool2:
             if not _o2.get("url"):
                 continue
             if _cats2 and _o2.get("cat") not in _cats2:
+                continue
+            if _brand2 and _brand2.lower() not in (_o2.get("brand") or "").lower():
                 continue
             # 规格过滤（RTX5060 / 32G 这类）
             if _spec_kw:
@@ -7351,18 +7389,24 @@ def _try_db_query(text):
                     continue
             _picked.append(_o2)
         if _picked:
+            # _DB_TABLE_FMT
+            # 🔴 2026-11-30：**改成表格**（用户要求「结构化输出，表格形式」）。
             _show = _picked[:15]
-            _rows2 = []
+            _rows2 = ["| 机型 | 到手价 | 配置 |", "|---|---|---|"]
             for _o3 in _show:
                 _pr3 = _o3.get("price")
-                _rows2.append("- [%s](%s) %s"
-                              % (_o3.get("name") or "",
-                                 _o3.get("url") or "",
-                                 ("¥" + _money(_pr3)) if _pr3 else ""))
+                _nm3 = _o3.get("name") or ""
+                _u3 = _o3.get("url") or ""
+                _cell = ("[%s](%s)" % (_nm3, _u3)) if _u3 else _nm3
+                _sp3 = (_o3.get("spec") or "")[:40].replace("|", "/")
+                _rows2.append("| %s | %s | %s |"
+                              % (_cell,
+                                 ("¥" + _money(_pr3)) if _pr3 else "—",
+                                 _sp3 or "—"))
             _scope2 = ("%s里" % _cat_nm2) if _cat_nm2 else "库里"
             _more2 = ("（共 %d 台，先列前 %d 台）" % (len(_picked), len(_show))
                       if len(_picked) > len(_show) else "")
-            return ("%s有链接的机型 %d 台%s：\n%s"
+            return ("%s有链接的机型 %d 台%s：\n\n%s"
                     % (_scope2, len(_picked), _more2, "\n".join(_rows2)))
         _scope2 = ("%s里" % _cat_nm2) if _cat_nm2 else "库里"
         return "%s没有符合条件且有链接的机型。" % _scope2
@@ -7376,7 +7420,8 @@ def _try_db_query(text):
     if m:
         field = m.group(0)
         _cats, _cat_name = _db_cat_of(t)
-        stats = _db_field_stats(field, cats=_cats)
+        _brand = _db_brand_of(t)
+        stats = _db_field_stats(field, cats=_cats, brand=_brand)
         if stats:
             total = sum(n for _, n in stats)
             body = "、".join("%s %d 台" % (v, n) for v, n in stats[:8])
@@ -7385,6 +7430,43 @@ def _try_db_query(text):
                     % (_scope, total, field, min(8, len(stats)), body))
         _scope = ("%s里" % _cat_name) if _cat_name else "库里"
         return "%s这个字段还没有记录。" % _scope
+
+    # ②c 🔴 2026-11-30：**品牌 + 机型**也是查库（用户实测）。
+    #
+    #    「库里联想的机型有哪些」→ 原来 None（走推荐流程追问品类）
+    #
+    #    这句有品牌（联想）和「有哪些」，但没有字段词（显卡/CPU），
+    #    所以进不了字段分布分支。它要的是"列出联想的机型"。
+    _DB_BRAND_LIST = _db_brand_of(t)
+    if _DB_BRAND_LIST:
+        try:
+            _pool3 = _pool_offers_for_lookup(None)
+        except Exception:
+            _pool3 = []
+        _cats3, _cat_nm3 = _db_cat_of(t)
+        _hit3 = [o for o in _pool3
+                 if _DB_BRAND_LIST.lower() in (o.get("brand") or "").lower()
+                 and (not _cats3 or o.get("cat") in _cats3)]
+        if _hit3:
+            _show3 = _hit3[:15]
+            _rows3 = ["| 机型 | 到手价 | 配置 |", "|---|---|---|"]
+            for _o4 in _show3:
+                _nm4 = _o4.get("name") or ""
+                _url4 = _o4.get("url") or ""
+                _pr4 = _o4.get("price")
+                _cell4 = ("[%s](%s)" % (_nm4, _url4)) if _url4 else _nm4
+                _sp4 = (_o4.get("spec") or "")[:40].replace("|", "/")
+                _rows3.append("| %s | %s | %s |"
+                              % (_cell4,
+                                 ("¥" + _money(_pr4)) if _pr4 else "—",
+                                 _sp4 or "—"))
+            _more3 = ("（共 %d 台，先列前 %d 台）" % (len(_hit3), len(_show3))
+                      if len(_hit3) > len(_show3) else "")
+            _scope3 = ("%s的%s" % (_cat_nm3, _DB_BRAND_LIST)
+                       if _cat_nm3 else _DB_BRAND_LIST)
+            return ("库里%s机型 %d 台%s：\n%s"
+                    % (_scope3, len(_hit3), _more3, "\n".join(_rows3)))
+        return "库里没有%s的机型。" % _DB_BRAND_LIST
 
     return None
 
@@ -7428,7 +7510,8 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
     try:
         _is_want_all = bool(
             _WANT_ALL_PAT.match(user_text or "")
-            or _WANT_ALL_VERB.search(user_text or ""))
+            or _WANT_ALL_VERB.search(user_text or "")
+            or _WANT_ALL_LINK.search(user_text or ""))
         if _is_want_all:
             _ctx_hint = ""
             _kn = known or {}
