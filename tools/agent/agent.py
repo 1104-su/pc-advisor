@@ -4491,6 +4491,12 @@ def extract_slots(user_text):
     s = guard_purpose(s, user_text)
     # 🔴 2026-11-29：**cat 也要守**。仅凭用途反推 gaming/desktop 要清掉。
     s = guard_cat(s, user_text)
+    # 2026-11-30：瓦数也不许编（R25 抓到模型凭空给 1000 瓦）
+    s = guard_dormwatt(s, user_text)
+    # 2026-11-30：「不移动/放家里」这类明确否定携带要补成 False
+    s = guard_carry(s, user_text)
+    # 2026-11-30：「三四年」这类区间取下限（模型在此完全随机）
+    s = guard_years(s, user_text)
     return s, None
 
 
@@ -4712,6 +4718,24 @@ def _budget_in_text(text):
     # 刷新率同理：「165Hz」是屏幕参数，不是 165 元的预算
     t = re.sub(r"\d+(?:\.\d+)?\s*(?:Hz|赫兹|转)", "", t, flags=re.I)
     nums = set(int(x) for x in re.findall(r"\d{3,6}", t))
+
+    # 🔴 2026-11-30：**裸「万」形态**（万元/万块/万左右）。
+    #
+    #    「万元以内，别太贵」→ _budget_in_text 返回 set()
+    #    → guard_budget 认为"原话没金额"→ 把模型给对的 10000 清掉了
+    #    → 用户明确说了预算，系统反问"预算大概多少"。
+    #
+    #    根因：所有数字提取都要求「万」前面有数量词。
+    #      「一万以内」→ 捕获「一万」→ 10000 ✓
+    #      「万元以内」→ 「万」前没东西 → 捕获不到 ✗
+    #
+    #    ⚠️ 不能把裸「万」全抓 ——「万金油」「万一」会误伤。
+    #       必须要求「万」后面紧跟金额单位或方位词。
+    _WAN_BARE = re.compile(
+        r"万\s*(?:元|块|整|左右|上下|以内|以下|出头|多一点|出头点)|"
+        r"(?:小|大|几)\s*万")
+    if _WAN_BARE.search(t):
+        nums.add(10000)
     # 区间「5000 到 7000」——模型取上限或中值都算有出处
     m = re.search(r"(\d{3,6})\s*[到\-~]\s*(\d{3,6})", t)
     if m:
@@ -4869,6 +4893,166 @@ def guard_purpose(s, user_text):
 _MOVE_HINT = re.compile(
     r"带出去|带着走|背去|背着|带走|便携|轻便|上下班|通勤|教室|图书馆|出差|"
     r"不带走|放家里|桌面上用|固定用")
+
+
+# 「明确不要便携」的说法。命中就 carry=False。
+#
+# 🔴 2026-11-30：模型在**否定语义**上系统性失手（和「买不起→想多花钱」
+#    是同一个毛病）。实测四种明确否定全给 None：
+#      「放家里用，不移动」「就放书桌上，不带走」
+#      「固定放在宿舍」「不考虑便携」
+#    用户说得这么明确还给 None，等于没听懂。
+_NO_CARRY = re.compile(
+    r"不移动|不带走|不带出去|不会带|不用带|不需要?携[带]?|"
+    r"不(考虑|需要|用)?便携|不用携带|"
+    r"放家里|放宿舍|固定放|就放桌|书桌上|桌面上用|"
+    r"不拿来带|不带出门|家里用|宿舍用不带走")
+
+# 「明确要便携」（和上面互斥，用来防止两边都命中时误判）
+# ⚠️ 只放**动作词**（背着/带去/通勤），不放「便携/轻便」这类形容词 ——
+#    形容词前面加「不」就反义（「不需要便携」里有「要便携」），
+#    会和否定式打架（2026-11-30 实测踩到）。
+_YES_CARRY = re.compile(
+    r"天天背|背着|背去|带去|带出去|带出门|随身带|"
+    r"上下班|通勤|出差|上课带|拿去教室|装包|带在身")
+
+
+# 中文数字区间：「三四年」「两到三年」「四五 年」
+#
+# 🔴 2026-11-30：模型对这类区间**完全随机**（实测）：
+#      三四年→3  用三四年→4  用个三四年→4
+#      两三年→2  用两三年→3  用个两三年→3
+#      四五年→4  用四五年→5  用个四五年→5
+#    同一个「X年Y年」，加不加「用」结果就变，不是理解问题。
+#
+# 项目规则：区间取下限。「三四年」= 3~4 年，取 3 —— 用户至少要用 3 年，
+# 取 4 会让系统以为可以推更贵/更不耐用的机器。
+_CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+           "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_YEAR_SPAN_CN = re.compile(
+    r"([一二两三四五六七八九十])\s*[到至\-~～]?\s*"
+    r"([一二两三四五六七八九十])\s*年")
+_YEAR_SPAN_AR = re.compile(r"(\d)\s*[到至\-~～]\s*(\d)\s*年")
+
+
+def guard_years(s, user_text):
+    """中文数字区间取下限 —— 模型在这上面是随机的，必须用规则。
+
+    🔴 2026-11-30 新增（test_slot_hard R23）：
+
+        「用个三四年吧」→ years=4，期望 3
+
+      实测模型对区间完全随机：
+        三四年→3 / 用三四年→4 / 用个三四年→4
+        两三年→2 / 用两三年→3 / 用个两三年→3
+      同样的话加个「用」结果就变 —— 不是理解问题。
+
+      项目规则「区间取下限」：用户至少要用 3 年，取 4 会让系统以为
+      可以推更贵/更不耐用的机器。
+
+    ⚠️ 只处理**明确的数字区间**，不碰单值：
+        「至少用五年」→5        保留（模型对）
+        「用到大四毕业」→4      保留（模型推的，无区间）
+        「用个几年吧」→None     保留（无数字）
+    """
+    t = user_text or ""
+    lo = None
+
+    m = _YEAR_SPAN_CN.search(t)
+    if m:
+        a = _CN_NUM.get(m.group(1))
+        b = _CN_NUM.get(m.group(2))
+        if a and b:
+            lo = min(a, b)
+    if lo is None:
+        m = _YEAR_SPAN_AR.search(t)
+        if m:
+            lo = min(int(m.group(1)), int(m.group(2)))
+
+    if lo is None:
+        return s
+
+    cur = (s or {}).get("years")
+    if cur == lo:
+        return s
+
+    s = dict(s)
+    s["years"] = lo
+    s["_years_by_rule"] = "区间取下限（模型给 %s）" % cur
+    return s
+
+
+def guard_carry(s, user_text):
+    """明确说了「不携带」但模型给 None 时，补成 False。
+
+    🔴 2026-11-30 新增（test_slot_hard R20 抓到，实测是普遍问题）：
+
+        放家里用，不移动    → carry=None  期望 False
+        就放书桌上，不带走  → carry=None  期望 False
+        固定放在宿舍       → carry=None  期望 False
+        不考虑便携        → carry=None  期望 False
+
+      用户说得这么明确还给 None，等于没听懂 —— 后果是系统可能推荐
+      轻薄本（没识别出他不需要便携），或者追问「要带着走吗」。
+
+    ⚠️ 只补 `None → False`，不覆盖模型已经给出的 True/False。
+      模型说了 True（要便携）就尊重它 —— 可能是用户另有表述。
+    """
+    cur = (s or {}).get("carry")
+    if cur is not None:
+        return s
+
+    t = user_text or ""
+    if not _NO_CARRY.search(t):
+        return s
+    # 两边都命中（如「不带走，但要能带去教室」）→ 不猜，留给模型
+    if _YES_CARRY.search(t):
+        return s
+
+    s = dict(s)
+    s["carry"] = False
+    s["_carry_by_rule"] = True
+    return s
+
+
+def guard_dormwatt(s, user_text):
+    """挡住**编造宿舍瓦数** —— 原话没有数字就给 None。
+
+    🔴 2026-11-30 新增（test_slot_hard R25 抓到，线上仍错）：
+
+        「宿舍功率有限，不能太大」  → dormWatt=1000   ← 原话没有任何数字
+        「宿舍里，功率是个问题」    → dormWatt=1000   ← 同上
+
+      **为什么这个特别危险**：dormWatt 直接影响跳闸警告 ——
+
+          if cat == "gaming" and dormWatt < 600:
+              warnings.append("宿舍限电 %dW，游戏本满载可能跳闸")
+
+      编了 1000 → 1000 >= 600 → **不触发警告**。
+      用户真实限电 500 瓦，系统说没问题，买了游戏本跳闸。
+
+      **编数字比不给更危险**：不给时系统会追问，编了就直接错了。
+
+    判据：原话里既没有阿拉伯数字、也没有中文数字 → 清成 None。
+    「一千瓦」「八百瓦」这类中文数字要认得，不能一刀切清掉。
+    """
+    dw = (s or {}).get("dormWatt")
+    if dw is None:
+        return s
+
+    t = user_text or ""
+    # 阿拉伯数字
+    if re.search(r"\d", t):
+        return s
+    # 中文数字（含「一千瓦」「五百瓦」「两千」等）
+    if re.search(r"[〇一二三四五六七八九十百千万两]", t):
+        return s
+
+    # 原话里没有任何数字 → 模型是猜的
+    s = dict(s)
+    s["dormWatt"] = None
+    s["_dormWatt_dropped"] = dw
+    return s
 
 
 def guard_cat(s, user_text):

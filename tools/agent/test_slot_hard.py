@@ -98,25 +98,79 @@ def check(got, want):
 def main():
     ok = fail = 0
     details = []
+    # 🔴 2026-11-30：**同时统计线上口径**。
+    #
+    #    原判据只看模型裸分（有道理：评估模型能力上限，加后处理会掩盖缺陷）。
+    #    但今天加了三道守卫（dormWatt / carry / years）后出现易误读的情况：
+    #
+    #        模型裸分 19/27  ← 显示 FAIL
+    #        线上实际 22/27  ← 用户看到的其实是对的
+    #
+    #    不显示线上口径，看的人会以为这三个字段还是坏的。
+    ok_online = fail_online = 0
+    blocked = []      # 模型错但线上兜住了
+    real = []         # 模型错且线上也错
+
     for cid, text, want, note in CASES:
         g = raw(text)
         bad = check(g, want) if want else []
+        # 线上口径（经 normalize + guard_* 后处理）
+        try:
+            s_online, _ = agent.extract_slots(text)
+        except Exception:
+            s_online = {}
+        bad_online = check(s_online, want) if want else []
+
         if bad:
             fail += 1
             details.append((cid, text, note, bad, g))
         else:
             ok += 1
+        if bad_online:
+            fail_online += 1
+            real.append((cid, text, want, bad_online))
+        else:
+            ok_online += 1
+            if bad:
+                blocked.append((cid, text, bad))
+
         print("%-4s %-34s %s" % (cid, text[:32], "PASS" if not bad else "FAIL"))
         if bad:
             for k, gv, wv in bad:
                 print("        %-9s 模型给了 %r, 期望 %r" % (k, gv, wv))
+            # 线上口径
+            if not bad_online:
+                print("        %-9s 🟢 线上已兜住（后处理修正）" % "线上")
+            else:
+                for k, gv, wv in bad_online:
+                    print("        %-9s 🔴 线上仍错：给了 %r, 期望 %r"
+                          % ("线上", gv, wv))
 
     print()
     print("=" * 64)
-    print("通过 %d / %d   (失败率 %.0f%%)" % (ok, len(CASES), 100.0 * fail / len(CASES)))
+    print("模型裸分  %d / %d   (失败率 %.0f%%)"
+          % (ok, len(CASES), 100.0 * fail / len(CASES)))
+    print("线上实际  %d / %d   (失败率 %.0f%%)"
+          % (ok_online, len(CASES), 100.0 * fail_online / len(CASES)))
+    print("=" * 64)
+    if blocked:
+        print()
+        print("🟢 模型错但线上已兜住 %d 条（不是待办）：" % len(blocked))
+        for cid, text, bad in blocked:
+            print("  %s  %s" % (cid, text))
+            for k, gv, wv in bad:
+                print("       %s: 模型给 %r，期望 %r → 后处理已修正"
+                      % (k, gv, wv))
+    if real:
+        print()
+        print("🔴 线上仍错 %d 条（真待办）：" % len(real))
+        for cid, text, want, bad in real:
+            print("  %s  %s" % (cid, text))
+            for k, gv, wv in bad:
+                print("       %s: 给了 %r，期望 %r" % (k, gv, wv))
     print()
     if details:
-        print("失败明细（这些才是 LoRA 可能有用的地方）：")
+        print("失败明细（模型裸分口径 —— LoRA 可能有用的地方）：")
         for cid, text, note, bad, g in details:
             print("  %s  %s" % (cid, text))
             print("      注: %s" % note)
