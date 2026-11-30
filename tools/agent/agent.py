@@ -600,9 +600,20 @@ def _model_aliases(name, brand):
         zh = re.sub(r"[a-z0-9()（）+\-.：:]", "", base)
         if len(zh) >= 2:
             alts.add(zh)
-    # 只留型号块（d16 / air15 / 16se）
+    # 只留型号块（d16 / air15 / 16se / 14+）
+    #
+    # 🔴 2026-11-30：**型号块正则可含 +**。
+    #
+    #    实测「ThinkBook 14+ 2026 锐龙版」的别名里出现了 'thinkbook14'，
+    #    因为 `[a-z]+\d+[a-z]*` 在 `+` 处停下 —— 把 + 当成了边界。
+    #    结果用户说「ThinkBook 14」（不带 +）就命中「ThinkBook 14+」。
+    #
+    #    但 14 和 14+ 是两个不同型号。这和「无界14 vs 无界14X」是同一类：
+    #    数字后紧跟的符号/字母是型号的一部分，不能剥。
+    #    （上面去泛词那步已经保护了单个字母 x/s/k，这里补上 +。）
+    _PLUS_GUARDED = True
     for base in list(alts):
-        for m in re.findall(r"[a-z]+\d+[a-z]*", base):
+        for m in re.findall(r"[a-z]+\d+[a-z+]*", base):
             if len(m) >= 3:
                 alts.add(m)
 
@@ -625,7 +636,15 @@ def _model_aliases(name, brand):
     brand_n = _norm(brand) if brand else ""
     out = []
     for a in alts:
-        a = a.strip("()+-.：: /")
+        # 🔴 2026-11-30：**清洗时不能剥 +**。
+        #
+        #    `a.strip("()+-.：: /")` 会把 'thinkbook14+' 剥成 'thinkbook14'，
+        #    而 14 和 14+ 是两个不同型号 —— 用户说「ThinkBook 14」
+        #    就会命中「ThinkBook 14+」。
+        #
+        #    同上，x / s / k 这类型号后缀也已经在去泛词那步保护了，
+        #    这里补上 + 的保护。
+        a = a.strip("()-.：: /")
         if len(a) < 2:
             continue
         if a in GENERIC_TOKENS:
@@ -1035,7 +1054,7 @@ def match_named_model(text, data=None):
                         _same_family.sort(
                             key=lambda x: (x[2].get("price") or 999999))
                         return _same_family[0][2]
-            return None
+                return None
 
     # --- 否决⑤：句子里**只有品牌+系列名**，没有型号数字/后缀 → 弃权 ---
     # 🔴 2026-11-12 实测的误判：
@@ -1047,10 +1066,109 @@ def match_named_model(text, data=None):
     #   锐龙版 / 酷睿版 / se …），说明用户只说了主体名 → 弃权。
     #   「天选7」含数字 → 不弃权，能认；
     #   「暗影精灵」既无数字也无后缀 → 弃权，反问是 11 还是 Pro。
-    if not re.search(r"\d", top[4]) and top[4] in _bare_subject_aliases(pool):
+    # ⚠️ 2026-11-30：命中的别名常**带品牌前缀**（'联想小新'），
+    #    而 _bare_subject_aliases 返回的是裸形式（'小新'）。
+    #    直接 `in` 判断会漏掉 —— 用户只说系列名却被认成具体某台。
+    _bs = _bare_subject_aliases(pool)
+    _alias_bare = top[4]
+    for _b in ("联想", "华硕", "惠普", "戴尔", "华为", "荣耀", "小米",
+               "红米", "机械革命", "神舟", "雷神", "宏碁", "微星", "七彩虹"):
+        if _alias_bare.startswith(_b):
+            _alias_bare = _alias_bare[len(_b):]
+            break
+    if not re.search(r"\d", top[4]) and (
+            top[4] in _bs or (_alias_bare and _alias_bare in _bs)):
+        return None
+    return top[2]
+
+
+def _tok_match(model_tok, in_toks, min_len=4):
+    """机型 token 能否在原话的 token 集合里找到（允许尾部包含）。
+
+    🔴 2026-11-30：用户说「9000p」其实是「Y9000P」的简称。
+
+        原话 token: 9000p
+        机型 token: y9000p
+        严格相等 → 失败
+
+    判据：存在 in_tok 使得
+        model_tok.endswith(in_tok)  或  in_tok.endswith(model_tok)
+    且**较短那方长度 ≥ min_len**（默认 4）——
+    防止「16」这种通用数字把一堆机器配进来。
+    """
+    if model_tok in in_toks:
+        return True
+    if len(model_tok) < min_len:
+        return False
+    for it in in_toks:
+        short = min(len(model_tok), len(it))
+        if short < min_len:
+            continue
+        if model_tok.endswith(it) or it.endswith(model_tok):
+            return True
+    return False
+
+
+def _token_match_fallback(text, pool):
+    """连续别名匹配失败时的兜底：**分散式 token 共现**。
+
+    🔴 2026-11-30 新增。动机来自量化（measure_variation.py）：
+
+      16 条真实口吻变化里，别名连续匹配只认出 1 条。但拆开看：
+        · 9 条是「匹配上了但 6 台并列」→ 该反问，不是识别失败
+        · 2 条是「那台游戏本」「刚才那台」→ 没锚点，谁都救不了
+        · **4 条是真识别失败**，型号词被口语拆开了：
+            联想那台9000p的游戏本
+            9000p那个游戏本
+            那个联想的游戏本9000p怎么样
+            联想9000p那款游戏本
+
+      别名匹配要求「别名是连续子串」，但用户把「联想」「9000p」「游戏本」
+      用「那台」「的」隔开了 → 匹配不到。
+
+    为什么不用向量检索解决：为 4 条上 embedding（本地没模型）+ 向量库（没装）
+    + 0.1~0.3s 延迟 + 索引维护，成本远超收益。token 共现 0 成本。
+
+    判据：
+      ① 从原话抽出「型号 token」（字母+数字，如 9000p / y9000p / 16）
+      ② 池里某台机型的型号 token **全部**出现在原话里
+      ③ 且原话里有它的品牌或系列词（防止「16」这种通用数字乱配）
+    """
+    tc = _norm(text)
+    # 原话里的型号 token（字母+数字）
+    in_toks = set(re.findall(r"[a-z]+\d+[a-z]*|\d+[a-z]+", tc))
+    if not in_toks:
         return None
 
-    return top[2]
+    scored = []
+    for o in pool:
+        nm = _norm(o.get("name") or "")
+        brand = _norm(o.get("brand") or "")
+        # 这台机型的型号 token
+        o_toks = set(re.findall(r"[a-z]+\d+[a-z]*|\d+[a-z]+", nm))
+        if not o_toks:
+            continue
+        # ① 机型的型号 token 必须都能在原话里找到（允许尾部包含）
+        if not all(_tok_match(t, in_toks) for t in o_toks):
+            continue
+        # ② 品牌或系列词也要在（防「16」乱配）
+        series = _model_family_key(o.get("name"))
+        has_brand = bool(brand) and brand in tc
+        has_series = bool(series) and series[:4] in tc
+        if not (has_brand or has_series):
+            continue
+        # 分数 = 该机型型号 token 的总长度（越具体越好）
+        scored.append((sum(len(t) for t in o_toks), o))
+
+    if not scored:
+        return None
+    scored.sort(key=lambda x: -x[0])
+    top_score = scored[0][0]
+    top = [o for sc, o in scored if sc == top_score]
+    # 并列 → 弃权（和主管道一致的纪律：宁可不认，不能认错）
+    if len(top) != 1:
+        return None
+    return top[0]
 
 
 # ── 「别的/其他」什么时候**不算**换台（2026-11-13 收尾加）──────────
@@ -3804,6 +3922,259 @@ _SCRUB_STAGES = ("recommend", "fit", "followup", "compare",
                  "exhausted", "build_pc", "build_followup")
 
 
+def _family_variants(text, min_n=2, max_n=6):
+    """用户点名的型号系列，在池子里有哪几台不同版本。
+
+    🔴 2026-11-30：用于**弃权时说清有哪些选项**。
+
+      问题：「天选6 Pro 多少钱」→ 系统回「预算大概多少？」
+            用户问的是价格，系统问预算，答非所问。
+            而且五种完全不同的输入回答一模一样 —— 说明弃权后走的是
+            通用追问分支，没利用"用户点名了真实型号"这个信息。
+
+      正确：「天选6 Pro 有 5 个版本，¥8900 到 ¥15599：锐龙版 ¥10299 /
+            酷睿版 U7-255HX ¥8900 …你要哪个？」
+
+      弃权本身是对的（不能替用户选），但要告诉他有哪些选项。
+
+    返回 (别名, [机型...]) 或 (None, [])。
+    """
+    try:
+        tc = _norm(text)
+        if len(tc) < 3:
+            return None, []
+        hits = []
+        for o in _pool_offers_for_lookup(None):
+            brand = (o.get("brand") or "").strip()
+            best = ""
+            for a in _model_aliases(o.get("name"), brand):
+                if a in tc and len(a) > len(best):
+                    best = a
+            if best:
+                hits.append((best, o))
+        if not hits:
+            # _TOKEN_FALLBACK_WIRED
+            # 连续别名匹配失败 → 用 token 共现兜底（型号词被口语拆开的情况）
+            return _token_family_variants(text, min_n, max_n)
+        hits.sort(key=lambda x: -len(x[0]))
+        top_len = len(hits[0][0])
+        # 只取命中最长别名的那些（同系列）
+        top = [o for a, o in hits if len(a) == top_len]
+        if len(top) < min_n:
+            return None, []
+        return hits[0][0], top[:max_n]
+    except Exception:
+        return None, []
+
+
+
+def _token_family_variants(text, min_n=2, max_n=8):
+    """连续别名匹配不到时，用**型号 token 共现**找出用户说的系列。
+
+    🔴 2026-11-30：配合 _family_clarify_reply 用。
+
+      实测这 4 条连续别名匹配全失败（型号词被口语拆开）：
+        联想那台9000p的游戏本 / 9000p那个游戏本
+        那个联想的游戏本9000p怎么样 / 联想9000p那款游戏本
+
+      但它们都有明确锚点（9000p + 联想）。用 token 共现能定位到 Y9000P 系列，
+      然后列出该系列的所有版本让用户选 —— 比问「预算多少」有用得多。
+
+    判据（比 _token_match_fallback 宽：允许多台）：
+      ① 机型的型号 token 全部出现在原话里
+      ② 且原话有它的品牌或系列词
+    返回 (系列名, [机型...])，找不到返回 (None, [])。
+    """
+    tc = _norm(text)
+    in_toks = set(re.findall(r"[a-z]+\d+[a-z]*|\d+[a-z]+", tc))
+    if not in_toks:
+        return None, []
+
+    pool = _pool_offers_for_lookup(None)
+    hits = []
+    for o in pool:
+        nm = _norm(o.get("name") or "")
+        brand = _norm(o.get("brand") or "")
+        o_toks = set(re.findall(r"[a-z]+\d+[a-z]*|\d+[a-z]+", nm))
+        if not o_toks:
+            continue
+        if not all(_tok_match(t, in_toks) for t in o_toks):
+            continue
+        series = _model_family_key(o.get("name"))
+        has_brand = bool(brand) and brand in tc
+        has_series = bool(series) and series[:4] in tc
+        # 🔴 2026-11-30：**型号 token 很长时不需要品牌佐证**。
+        #
+        #    实测「9000p那个游戏本」：没有品牌词，
+        #    但「9000p」本身已经是很明确的锚点（它不是通用数字）。
+        #    判据：型号 token 长度 >= 5 且含字母 → 视作足够具体。
+        _long_tok = any(len(x) >= 5 and re.search(r"[a-z]", x) for x in o_toks)
+        if not (has_brand or has_series or _long_tok):
+            continue
+        hits.append(o)
+
+    if not hits:
+        return None, []
+
+    # 🔴 2026-11-30：**token 命中 1 台也要继续**。
+    #
+    #    实测「联想那台9000p的游戏本」：token 只命中 1 台
+    #    「拯救者 Y9000P 2026」（名字最干净），其他 5 台名字里带
+    #    rtx5060 / 16g 这些规格 token，不在原话里被排除。
+    #
+    #    但命中 1 台恰恰说明**锚点明确** —— 用户确实在说 Y9000P。
+    #    正确做法：用 _model_family_key 把该系列**全部机型**扩展出来，
+    #    再列版本让用户选。而不是因为"只命中 1 台"就放弃。
+    _fams = {_model_family_key(o.get("name")) for o in hits}
+    if not _fams:
+        return None, []
+    _expand_by_family = [o for o in pool
+                         if _model_family_key(o.get("name")) in _fams]
+    if len(_expand_by_family) < min_n:
+        # 该系列确实只有 1 台 → 不是"多版本"，交给正常流程
+        return None, []
+    group = _expand_by_family
+    # 系列名：用组内名字的最长公共前缀（简化：取最短的非空名）
+    _base = (alias_disp := "") or ""
+    names_ns = [(o.get("name") or "") for o in group]
+    # 挑一个「不含括号规格」的名字当展示名
+    plain = [n for n in names_ns if "（" not in n and "(" not in n]
+    _disp = plain[0] if plain else (names_ns[0] if names_ns else top_fam)
+    return _disp.strip(), group[:max_n]
+
+def _family_clarify_reply(alias, items):
+    """把「有多个版本」说清楚。只陈述数据，不推荐。"""
+    if not items:
+        return None
+    ps = sorted([x.get("price") for x in items if x.get("price")])
+    if not ps:
+        return None
+    lo, hi = ps[0], ps[-1]
+
+    # 🔴 2026-11-30：**版本名要干净**。
+    #
+    #    第一版直接截 alias 前缀，结果输出很丑：
+    #      「天选6pro」这个系列库里有 5 个版本…：天选6 Pro 锐龙版 ¥10299；
+    #       天选6 Pro 酷睿版（U9-275HX/RTX50 ¥15599；…
+    #    三个毛病：系列名小写无空格、版本名重复前缀、规格串被截断。
+    #
+    #    现在：系列名用池里最长的完整名字；版本名剥前缀 + 去括号；去重。
+
+    def _clean_variant_label(nm):
+        t = (nm or "").strip()
+        # 去掉括号里的规格（全角+半角）
+        t = re.sub(r"（[^）]*）", "", t)
+        t = re.sub(r"\([^)]*\)", "", t)
+        # 去掉结尾的 /¥xxxx
+        t = re.sub(r"/\s*¥\s*\d+\s*$", "", t)
+        return t.strip()
+
+    # 系列名 = 所有名字的**最长公共前缀**。
+    # 🔴 上一版用「最短的名字」当系列名，剥前缀失败 → 版本名重复整串。
+    # ⚠️ 必须先剥品牌前缀再算公共前缀。
+    #    实测：「天选6 Pro 锐龙版」vs「华硕天选6 Pro 酷睿版」
+    #    没有共同前缀 → 公共前缀算出空串 → 版本名全部重复。
+    _BRAND_RE = re.compile(
+        r"^(华硕|惠普|联想|戴尔|华为|荣耀|机械革命|神舟|雷神|宏碁|小米|红米|Redmi|MSI|微星|七彩虹)\s*",
+        re.I)
+
+    def _strip_brand(nm):
+        return _BRAND_RE.sub("", nm or "").strip()
+
+    _names = [_strip_brand(_clean_variant_label(o.get("name"))) for o in items]
+    # ⚠️ 比较公共前缀时**先去掉空格**，否则：
+    #      「暗影精灵 11」（带空格）vs「暗影精灵11」（不带空格）
+    #      公共前缀只到「暗影精灵」→ 版本名变成「11」「11 锐龙版」，读着别扭。
+    def _norm_nospace(x):
+        return (x or "").replace(" ", "").replace("\u3000", "")
+
+    _base = ""
+    if _names:
+        _nsp = [_norm_nospace(x) for x in _names]
+        _b = _nsp[0]
+        for nm in _nsp[1:]:
+            k = 0
+            while k < len(_b) and k < len(nm) and _b[k] == nm[k]:
+                k += 1
+            _b = _b[:k]
+        _b = _b.strip("（）()·-")
+        # 转回带空格的显示形态：取第一个名字里对应的前缀切片
+        if _b and _nsp:
+            # 在 _names[0] 里按无空格位置找回原字符串
+            cnt = 0
+            cut = 0
+            for idx, ch in enumerate(_names[0]):
+                if ch in (" ", "\u3000"):
+                    continue
+                if cnt >= len(_b):
+                    break
+                cnt += 1
+                cut = idx + 1
+            _base = _names[0][:cut].strip()
+    if not _base or len(_base) < 2:
+        _base = (alias or "这个型号")
+
+    # 版本标签：优先用**括号里的内容**（那才是版本信息），
+    # 其次用剥掉 base 后的剩余部分。
+    seen = set()
+    lines = []
+    for o, nm_cl in zip(items, _names):
+        raw_nm = (o.get("name") or "").strip()
+        # ① 括号里的版本信息
+        m_par = re.search(r"（([^）]*)）|\(([^)]*)\)", raw_nm)
+        par = (m_par.group(1) or m_par.group(2)) if m_par else ""
+        par = re.sub(r"/\s*¥\s*\d+\s*$", "", par or "").strip()
+        # ② 剥 base 后的剩余
+        # ⚠️ 用无空格比较（「暗影精灵 11」vs「暗影精灵11」）
+        rest = nm_cl
+        _rn = _norm_nospace(rest)
+        _bn = _norm_nospace(_base)
+        if _bn and _rn.lower().startswith(_bn.lower()):
+            # 按无空格长度在原串里切
+            cnt = 0
+            cut = 0
+            for idx, ch in enumerate(rest):
+                if ch in (" ", "　"):
+                    continue
+                if cnt >= len(_bn):
+                    break
+                cnt += 1
+                cut = idx + 1
+            rest = rest[cut:].strip()
+        rest = re.sub(r"^(华硕|惠普|联想|戴尔|华为|荣耀|机械革命|神舟|雷神|宏碁)\s*",
+                      "", rest)
+        tag = par or rest or nm_cl
+        # 括号里太长（是完整规格）就不要
+        if len(tag) > 22:
+            tag = rest or nm_cl
+        # 2026-11-30：rest 为空时用括号里的配置当标签。
+        #   实测「暗影精灵11」的 4 台名字完全相同，区别只在括号配置。
+        #   取前 2-3 段（CPU / 内存 / 显卡）就够区分了。
+        if not rest and par:
+            _parts = [x.strip() for x in par.replace("，", "/").split("/")
+                      if x.strip()]
+            if len(_parts) >= 2:
+                tag = " · ".join(x[:12] for x in _parts[:3])
+        pr = o.get("price")
+        pr_txt = ("¥%s" % _money(pr)) if pr else "价未采到"
+        label = "%s %s" % (tag[:22], pr_txt)
+        if label in seen:
+            continue
+        seen.add(label)
+        lines.append(label)
+
+    if len(lines) <= 3:
+        body = "、".join(lines)
+    else:
+        body = "、".join(lines[:4])
+        if len(lines) > 4:
+            body += "，另有 %d 个" % (len(lines) - 4)
+
+    return ("「%s」库里有 %d 个版本，%s 到 %s：%s。你要哪一个？"
+            % (_base, len(items), "¥" + _money(lo),
+               "¥" + _money(hi), body))
+
+
 def _scrub_leak(reply, offer=None, stage=None):
     """把回答里的提示词泄漏清掉。**所有出口都要过这一道。**
 
@@ -4717,6 +5088,38 @@ def _budget_in_text(text):
     t = re.sub(r"\d+(?:\.\d+)?\s*(?:mAh|毫安|瓦时|Wh)", "", t, flags=re.I)
     # 刷新率同理：「165Hz」是屏幕参数，不是 165 元的预算
     t = re.sub(r"\d+(?:\.\d+)?\s*(?:Hz|赫兹|转)", "", t, flags=re.I)
+    # 🔴 2026-11-30：**「9000p」是型号不是 9000 元**。
+    #
+    #    实测「9000p那个游戏本」→ 模型抽 budget=9000 → 推了台 ¥9000 的 R7000P，
+    #    而用户说的是型号 Y9000P。
+    #
+    #    范围很窄（实测）：只有「裸的数字+字母」会误判 ——
+    #      「9000p」        → 9000  🔴
+    #      「y9000p多少钱」  → None  ✓（有 y 前缀）
+    #      「拯救者9000p」   → None  ✓（有系列名）
+    #      「预算9000」      → 9000  ✓
+    #
+    #    不能一刀切剔掉「数字+字母」——「9000p 预算 8000」里 8000 是真预算。
+    #    所以：先把型号 token 换成占位符，看还剩不剩金额，剩就保留。
+    # ⚠️ **无条件剔掉型号 token**，不要"看还剩下什么"再决定。
+    #
+    #    之前的写法是「剔除后还有金额就整句保留」——
+    #    结果「9000p 预算8000」返回 {9000, 8000}，把型号的 9000 也当成了预算。
+    #
+    #    正确：型号 token 本身**永远不是金额**，直接剔掉就行。
+    #    剩下的数字（8000）才是真预算。
+    # ⚠️ 正则必须收窄 —— 第一版 `\d{2,5}[a-zA-Z]+\d*` 太宽，
+    #    把容量/规格也当型号剔掉了，回归打回 26 条（named 122→96）：
+    #      「固态换成1T」→「1T」被剔 → stage fit→recommend
+    #      「16G 内存」「512G」「165Hz」同理
+    #
+    #    真正要剔的只有「数字 + 单个型号后缀字母」这种：
+    #      9000p / 7000p / 9000x / 16p / 9000k
+    #
+    #    不剔：16G / 1T（容量）、165Hz、800W、3060（显卡型号，不是金额也不该剔）
+    _MODEL_NUM_TOK = re.compile(r"\d{3,5}[pPxXkKsS](?![a-zA-Z0-9])")
+    t = _MODEL_NUM_TOK.sub(" ", t)
+
     nums = set(int(x) for x in re.findall(r"\d{3,6}", t))
 
     # 🔴 2026-11-30：**裸「万」形态**（万元/万块/万左右）。
@@ -6568,6 +6971,29 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
             stage=out.get("stage"))
         if _fixed and _fixed != out.get("reply"):
             out["reply"] = _fixed
+    except Exception:
+        pass
+
+    # 🔴 2026-11-30：**弃权时说清有哪些版本**，别问无关问题。
+    #
+    #    问题：「天选6 Pro 多少钱」→「预算大概多少？」
+    #    用户问价格、系统问预算，答非所问。而且五种完全不同的输入
+    #    回答一模一样 —— 通用追问分支没利用"用户点名了真实型号"。
+    #
+    #    只在「追问 + 回答是通用预算/品类追问」时才替换，
+    #    不碰任何已经有内容的回答。
+    try:
+        if out.get("stage") == "clarify":
+            _rep = out.get("reply") or ""
+            _generic = (("预算" in _rep and "多少" in _rep)
+                        or ("笔记本还是台式" in _rep)
+                        or ("干什么" in _rep))
+            if _generic:
+                _alias, _items = _family_variants(user_text)
+                if _alias and len(_items) >= 2:
+                    _better = _family_clarify_reply(_alias, _items)
+                    if _better:
+                        out["reply"] = _better
     except Exception:
         pass
 
