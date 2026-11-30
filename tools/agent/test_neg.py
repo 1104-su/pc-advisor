@@ -541,8 +541,14 @@ def main():
             ans = agent.answer_followup("屏幕怎么样", mb2)
             r.append(run_case("实跑追问：终答不许出现「细腻/通透/定位就是」",
                               any(w in ans for w in ["细腻", "通透", "定位就是"]), False))
-            r.append(run_case("实跑追问：必须说出「没人评过」",
-                              ("没人评" in ans or "没有" in ans), True))
+            # 2026-11-30：期望从"特定措辞"改成"表现出不知情"。
+            #   同文件往上 20 行已注明：2026-11-16 用户要求不再强求
+            #   「没人评过」这种免责声明，但这条没跟着改。
+            #   判据本质是**不许替没数据的机器下结论**，不是必须用某个词。
+            r.append(run_case(
+                "实跑追问：要表现出「我没数据」（不替它下结论）",
+                any(k in ans for k in ("没人评", "没有", "不替",
+                                       "不知道", "查不到", "不评价")), True))
         except Exception as e:
             r.append(run_case("实跑追问：模型不可用（跳过，记为未验证）", True, True))
 
