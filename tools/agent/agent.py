@@ -9750,16 +9750,50 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
     # 实测 2026-11-11：用户说「这台不行，换一个」，系统把同一台又推了一遍 ——
     # 根因就是 seen 只读不写，前端永远拿到 None，"换一台"等于原地打转。
     seen_now = list(seen or [])
+    # 🔴 2026-11-30：**seen 必须包含本轮推过的所有机器**（多轮测试抓到）。
+    #
+    #    实测：预算4000办公 → 连续「换一台」
+    #      1) 来酷Air16 seen 3→6  2) 小新14 seen 6→7
+    #      3) 惠普11   seen 7→8  4) 惠普11 seen 8→8 ← 卡住，之后永远同一台
+    #
+    #    根因：result["ranked"] 是**已被 exclude 过滤过的**结果，
+    #    seen_now 从它收集 → 过滤越多收集越少 → 永远不增长
+    #    → 到不了 exhausted → 用户点「换一台」永远看到同一台。
+    #
+    #    修法：本轮 focus 也算看过（那是真正端给用户的那台）。
+    try:
+        if focus and focus not in seen_now:
+            seen_now.append(focus)
+    except Exception:
+        pass
     for r in result["ranked"]:
         if r["id"] not in seen_now:
             seen_now.append(r["id"])
-
     # 换一台但池子已经翻完了
     if want_switch and not result["ranked"]:
         return {"stage": "exhausted", "slots": slots, "picked": None,
                 "reply": "这个条件下库里就这几台，都看过了。要不放宽预算，或者换个品类我再看看？",
                 "questions": [], "warnings": [], "dataAsOf": result["dataAsOf"],
                 "seen": seen_now, "known": slots, "focus": None}
+
+    # 🔴 2026-11-30：**换台拿到已看过的机器 → 也是翻完了**（多轮测试抓到）。
+    #
+    #    实测（预算4000办公）：符合条件只有 3 台，
+    #    但换台会从更宽的池子捞（来酷Air16/小新14/惠普11），
+    #    捞到第 4 次还是惠普11 —— seen 不增长，永远重复。
+    #
+    #    判据：ranked 非空，但推出来的这台**已经在 seen 里**
+    #    → 说明真的没有新机器了，该说「都看过了」而不是再端一遍。
+    if want_switch and result["ranked"]:
+        _sw_top = result["ranked"][0]
+        if _sw_top.get("id") in (seen or []):
+            return {"stage": "exhausted", "slots": slots,
+                    "picked": None,
+                    "reply": ("%s 这几个条件我都翻完了，"
+                              "库里符合的就这几台。要不放宽预算，"
+                              "或者换个品类我再看看？" %
+                              (_sw_top.get("name") or "这几台")),
+                    "seen": seen_now, "known": slots, "focus": None}
 
     # 追问模式：已经在讨论某一台，问的是细节 —— 不重推、不重复卡片。
     # 但条件变了（预算提高/换了要求）就不算追问，必须按新条件重新推。
