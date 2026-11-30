@@ -4910,6 +4910,61 @@ def _followup_template(m, user_text):
     #    也不要把"没人写过"说出来。改成只报规格、不评价。
     return head + "这一项的具体表现要看实机或第三方评测。"
 
+# 🔴 2026-11-30：**追问话术按已知信息动态生成**（用户反馈「很生硬」）。
+#
+#    原来 ASK_TEMPLATE 是固定三句，8 条实测里 5 条同一句：
+#      「是笔记本还是台式？大概想放在宿舍用，还是要能带着走？」
+#
+#    用户会觉得"没在听我说话"。改成能体现"我听到了你说的什么"：
+#      已知用途缺品类 → 「打游戏的话，笔记本和台式都能配，你倾向哪种？」
+#      已知品类缺预算 → 「笔记本的预算大概多少？主流价位在 4000-9000」
+_PURPOSE_CN = {
+    "gaming": "打游戏", "office": "办公", "dev": "写代码",
+    "video": "剪视频", "design": "做设计", "ai": "跑模型",
+    "study": "学习", "model": "跑模型",
+}
+_CAT_CN = {"thin": "笔记本", "gaming": "游戏本", "desktop": "台式机",
+           "upgrade": "升级件"}
+
+
+def _ask_question_for(field, slots):
+    """按缺失项 + 已知信息生成一句自然的追问。"""
+    slots = slots or {}
+    pur = set(slots.get("purpose") or [])
+    cat = slots.get("cat")
+    budget = slots.get("budget")
+
+    pur_cn = "、".join(_PURPOSE_CN[p] for p in pur if p in _PURPOSE_CN)
+    cat_cn = _CAT_CN.get(cat or "", "")
+
+    if field == "品类":
+        if pur_cn:
+            # 已知用途 → 说清两条路，让用户选
+            return ("%s的话，笔记本和台式机都能配 —— "
+                    "台式同价位性能强一些但挪不动，笔记本能带走。你倾向哪种？"
+                    % pur_cn)
+        return ("你要笔记本还是台式机？"
+                "（台式同价位性能强、放固定位置；笔记本能带走）")
+
+    if field == "预算":
+        # 按已知品类给个参考区间
+        if cat == "gaming" or "gaming" in pur:
+            rng = "5000–12000"
+        elif cat == "desktop":
+            rng = "4000–10000"
+        else:
+            rng = "3000–9000"
+        head = (cat_cn or "这个需求") + "的预算大概多少？"
+        return head + "主流价位在 %s，你给个上限就行。" % rng
+
+    if field == "用途":
+        if cat_cn:
+            return "%s主要拿来干什么？写代码、打游戏、剪视频，还是就办公？" % cat_cn
+        return "主要拿来干什么？写代码、打游戏、剪视频，还是就办公？"
+
+    return "能多说一点吗？"
+
+
 ASK_TEMPLATE = {
     "品类": "是笔记本还是台式？大概想放在宿舍用，还是要能带着走？",
     "预算": "预算大概多少？给个上限就行，不用太精确。",
@@ -8719,6 +8774,22 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
     #    推断 + 说明「我先按笔记本排」，比先问一遍再好 ——
     #    用户不满意可以说「要台式」，一句话就改回来。
     _infer_cat_from_purpose = False
+    # 🔴 2026-11-30：**只有用途也要推断品类**（实测 8 条里 5 条卡在这）。
+    #
+    #    原来要求 budget + purpose 都有才推断。
+    #    但「打游戏买什么」「推荐一台适合写代码的」只有用途没有预算
+    #    → 仍然追问「是笔记本还是台式？」
+    #
+    #    用途本身就足以决定品类倾向：
+    #      打游戏 → gaming（或 thin，看预算）
+    #      写代码/办公/剪视频 → thin
+    #
+    #    预算缺失单独问，比连着问两轮体验好得多。
+    _infer_cat_purpose_only = bool(
+        "品类" in miss
+        and slots.get("purpose")
+        and not re.search(r"台式|主机|整机|装机|组装", user_text or ""))
+
     if (miss == ["品类"]
             and slots.get("budget")
             and slots.get("purpose")):
@@ -8738,6 +8809,15 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
             _infer_cat_from_purpose = True
             miss = []
 
+    # 只有用途没有预算 → 推断品类，只问预算
+    if _infer_cat_purpose_only and "品类" in miss:
+        _pur2 = set(slots.get("purpose") or [])
+        slots = dict(slots)
+        slots["cat"] = "gaming" if "gaming" in _pur2 else "thin"
+        slots["_catInferred"] = True
+        miss = [m for m in miss if m != "品类"]
+        _infer_cat_from_purpose = True
+
     if miss:
         asked = list(asked or [])
         fresh = [m for m in miss if m not in asked]
@@ -8750,7 +8830,7 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
             return {"stage": "clarify", "slots": slots, "missing": miss,
                     "asked": asked + [m0], "focus": focus,
                     "known": dict(slots),
-                    "reply": ASK_TEMPLATE.get(m0, "能多说一点吗？")}
+                    "reply": _ask_question_for(m0, slots)}
         # 每一项都问过了还答不上来 —— 不再问，按默认值往下走
         slots, assumed = apply_defaults(slots)
         assume_note = [DEFAULT_NOTE[a] for a in assumed if a in DEFAULT_NOTE]
