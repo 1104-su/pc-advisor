@@ -6926,9 +6926,211 @@ def _slots_brief(slots):
     return "、".join([x for x in out if x])
 
 
+# ══════════════════════════════════════════════════════════════════════
+# 🔴 2026-11-30：**查库意图**（用户实测反馈）
+#
+#    用户原话：「还有就是用户不能直接通过问答的形式查看库里的数据」
+#
+#    实测 8 条答不了（全被追问"是笔记本还是台式？"）：
+#      库里都有哪些显卡 / 库里有哪些品牌 / 库里有 RTX5060 的机器吗
+#      库里平均价格是多少 / 库里的机型都记了哪些参数 / 有没有 32G 内存的 …
+#
+#    根因：系统只有 list_others（再给我几台）和 analyze（统计量），
+#    没有「查库」。而「库里有哪些显卡」查的是**字段分布**，不是要机器清单。
+#
+#    修法：在 _run 之前拦一道，直接用数据回答。不动 intent_layer
+#    （加第 8 个意图要改 prompt + 重训 + 全量回归，风险远大于收益）。
+# ══════════════════════════════════════════════════════════════════════
+
+# 「查库」信号：句子里有「库里」或明确的查数据动作
+_DB_SCOPE = re.compile(r"库里|数据库中|数据里")
+_DB_ASK = re.compile(
+    r"有哪些|有什么|都有啥|都有什么|包括哪些|包含哪些|"
+    r"记了哪些|存了哪些|有哪些字段|哪些参数|"
+    r"有没有|是否有|有.{0,4}吗|存在吗")
+# 字段关键词
+_DB_FIELD = re.compile(
+    r"显卡|GPU|CPU|处理器|品牌|内存|硬盘|固态|屏幕|重量|价格|型号|"
+    r"参数|字段|规格|接口|电池|散热", re.I)
+
+# 明确「要机器清单」时不算查库（走 list_others）
+_DB_WANT_LIST = re.compile(
+    r"推荐|给我.{0,3}(几台|几款|一台|一款)|哪个好|买哪|选哪|"
+    r"以下的.{0,4}(机器|机型|本)|以内的.{0,4}(机器|机型|本)")
+# ⚠️ 「有 X 的机器吗」是存在性查询，不是要清单。
+#    实测被 _DB_WANT_LIST 的「…的机器」误拦过。这里单独放行。
+_DB_EXIST_Q = re.compile(r"(有没有|是否有).{0,10}(吗|呢)|有.{0,10}(的机器|的机型)吗")
+
+
+def _db_field_stats(field_pat):
+    """统计库里某字段的分布，返回 [(值, 台数), ...] 降序。
+
+    ⚠️ 数据字段类型不统一（踩过）：
+      · `gpu` 是 dict（{"model": ...}）或 None
+      · `chip` 是 **str**（"R7 H255"），不是 dict
+      · `cpu` 字段**不存在**
+    所以取值要分别处理，不能假设结构一致。
+    """
+    try:
+        pool = _pool_offers_for_lookup(None)
+    except Exception:
+        return []
+    from collections import Counter as _C
+
+    def _as_text(x):
+        """dict → 取 model；str → 原样；None → 空"""
+        if not x:
+            return ""
+        if isinstance(x, str):
+            return x
+        if isinstance(x, dict):
+            return x.get("model") or x.get("name") or ""
+        return ""
+
+    is_gpu = bool(re.search(r"显卡|GPU", field_pat, re.I))
+    is_cpu = bool(re.search(r"CPU|处理器", field_pat, re.I))
+    is_brand = bool(re.search(r"品牌", field_pat))
+
+    c = _C()
+    for o in pool:
+        spec = o.get("spec") or ""
+        v = ""
+        if is_gpu:
+            v = _as_text(o.get("gpu"))
+            if not v:
+                m = re.search(
+                    r"(RTX\s*\d{4}|GTX\s*\d{3,4}|RX\s*\d{4}|MX\s*\d{3})",
+                    spec, re.I)
+                v = m.group(1) if m else ""
+            v = re.sub(r"\s+", "", v).upper()
+        elif is_cpu:
+            v = _as_text(o.get("chip")) or _as_text(o.get("cpu"))
+            if not v:
+                m = re.search(
+                    r"(i[3579]\s*-?\s*\d{4,5}\w*|R[3579]\s*\w+|"
+                    r"Ultra\s*\d\s*\d{3}\w*|Ryzen\s*\d\s*\w+)",
+                    spec, re.I)
+                v = m.group(1) if m else ""
+            v = re.sub(r"\s+", "", v)
+        elif is_brand:
+            v = (o.get("brand") or "").strip()
+        if v:
+            c[v] += 1
+    return c.most_common(15)
+
+
+
+def _try_db_query(text):
+    """识别「查库」并直接回答。返回 reply 字符串，或 None 表示不处理。
+
+    🔴 判据顺序：**具体 → 泛化**（踩过坑）。
+
+      第一版顺序错了：字段分布在前，把「记了哪些参数」吃掉了。
+
+    🔴 范围判据要松（用户实测）：
+
+      「库里有 RTX5060 的机器吗」—— `_DB_ASK` 的 `有.{0,4}吗`
+      跨不过「 RTX5060 的机器」这 9 个字，于是没拦住。
+      所以存在性查询要**独立判断**，不依赖 `_DB_ASK`。
+
+      「有没有 32G 内存的」—— 用户省略了「库里」。
+      这类问法在**没有当前焦点**时就是在问库（不然问谁？）。
+      但这里不做上下文判断（会引入不确定性），
+      只要求有明确的规格词（32G / RTX5060 这种）。
+    """
+    t = text or ""
+
+    # 范围：有「库里」字样，或者是明确的存在性+规格问法
+    _has_scope = bool(
+        _DB_SCOPE.search(t) or re.search(r"库.{0,2}(有哪些|有什么|有没有)", t))
+    _spec_kw = re.search(
+        r"(RTX\s*\d{4}|GTX\s*\d{3,4}|RX\s*\d{4}|MX\s*\d{3}|"
+        r"i[3579]\s*-?\s*\d{4,5}\w*|R[3579]\s*\w+|"
+        r"Ultra\s*\d\s*\d{3}\w*|\d{2,3}\s*G(?:B)?)", t, re.I)
+    _exist_q = bool(re.search(r"有没有|是否有|有.{0,12}吗", t))
+
+    if not _has_scope and not (_exist_q and _spec_kw):
+        return None
+
+    # 「有 X 的机器吗」是存在性查询，不算"要清单"
+    if _DB_WANT_LIST.search(t) and not _DB_EXIST_Q.search(t) and not _exist_q:
+        return None
+
+    # ① 问「记了哪些参数」—— 最具体
+    if re.search(r"(哪些|什么)(参数|字段|数据|信息)", t) or re.search(r"记了哪些|存了哪些", t):
+        return ("库里每台记的是：品牌、型号、品类、到手价、到手价来源、"
+                "CPU、内存、硬盘、显卡、屏幕尺寸与分辨率、重量、电池容量、"
+                "接口、散热。没记的：销量、好评率、返修率、保修年限 —— 这些我不编。")
+
+    # ② 存在性查询
+    if _exist_q and _spec_kw:
+        key = re.sub(r"\s+", "", _spec_kw.group(1)).upper()
+        try:
+            pool = _pool_offers_for_lookup(None)
+        except Exception:
+            pool = []
+        hit = []
+        for o in pool:
+            gp = o.get("gpu")
+            gp = (gp.get("model") if isinstance(gp, dict) else gp) or ""
+            ck = o.get("chip")
+            ck = ck if isinstance(ck, str) else ""
+            blob = ((o.get("name") or "") + (o.get("spec") or "")
+                    + gp + ck).upper()
+            if key in re.sub(r"\s+", "", blob):
+                hit.append(o)
+        if hit:
+            lo = min((x.get("price") or 999999) for x in hit)
+            return ("有，库里 %d 台带 %s，最便宜的 ¥%s 起。"
+                    "要我给你列几台吗？" % (len(hit), key, _money(lo)))
+        return "库里没有带 %s 的机型。" % key
+
+    # ③ 字段分布
+    # ⚠️ 统计量（平均/总数/最便宜）让给 analyze —— 那里本来就能算。
+    #    实测「库里平均价格是多少」被这里吃掉，返回"这个字段还没有记录"。
+    if re.search(r"平均|总共|一共|总计|最贵|最便宜|中位|最多|最少", t):
+        return None
+    m = _DB_FIELD.search(t)
+    if m:
+        field = m.group(0)
+        stats = _db_field_stats(field)
+        if stats:
+            total = sum(n for _, n in stats)
+            body = "、".join("%s %d 台" % (v, n) for v, n in stats[:8])
+            return ("库里 %d 台有 %s 记录，分布（前 %d）：%s。"
+                    % (total, field, min(8, len(stats)), body))
+        return "库里这个字段还没有记录。"
+
+    return None
+
+
+
 def run(user_text, known=None, asked=None, last_stage=None, seen=None,
         focus=None, verbose=False):
     """对外入口：保证每个分支都把 known 带回去，前端才能续上状态。"""
+
+    # _DB_QUERY_WIRED
+    # 🔴 2026-11-30：**查库先拦**（用户实测反馈）。
+    #
+    #    用户原话：「用户不能直接通过问答的形式查看库里的数据」
+    #
+    #    实测 8 条答不了：库里有哪些显卡 / 有哪些品牌 / 有 RTX5060 的机器吗 /
+    #    记了哪些参数 / 有没有 32G 的 … 全被追问"是笔记本还是台式？"
+    #
+    #    根因：系统只有 list_others（再给我几台）和 analyze（统计量），
+    #    没有「查库」。而「库里有哪些显卡」查的是**字段分布**，不是要机器清单。
+    #
+    #    放在 _run 之前拦：查库是纯数据操作，不需要模型，也不该走推荐流程。
+    #    命中就直接返回，不影响任何现有路径。
+    try:
+        _db_reply = _try_db_query(user_text)
+        if _db_reply:
+            return {"stage": "analyze", "slots": {}, "reply": _db_reply,
+                    "questions": [], "warnings": [],
+                    "focus": None, "focusName": None}
+    except Exception:
+        pass
+
     out = _run(user_text, known=known, asked=asked, last_stage=last_stage,
                seen=seen, focus=focus, verbose=verbose)
     # 统一兜底：任何分支漏返 known 都会让下一轮从零开始。
@@ -7773,8 +7975,24 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
             if k == "budget" and budget_revoked:
                 continue
             if k == "cat" and known.get("cat"):
+                # 🔴 2026-11-30：**形态词也要能切品类**（用户实测）。
+                #
+                #    实测 15:03 / 15:04：
+                #      「同样的要求笔记本推荐几台」→ 仍是 build_pc 台式
+                #      「同样要求换成笔记本电脑」  → 仍是 build_pc 台式
+                #
+                #    根因：这里只查 `CAT_EXPLICIT`，而「笔记本」只匹配
+                #    `CAT_FORM_EXPLICIT`。同一个意思：
+                #      「改成轻薄本」→ CAT_EXPLICIT ✓ → 能切
+                #      「换成笔记本」→ CAT_EXPLICIT ✗ → 被改回旧品类
+                #
+                #    L7763 那处（mobility_ask 的判断）早就两个都查了，
+                #    这里漏了 —— 判据不一致。
+                _cat_form_said = bool(
+                    CAT_EXPLICIT.search(user_text or "")
+                    or CAT_FORM_EXPLICIT.search(user_text or ""))
                 if mobility_ask or (not _purpose_said
-                                    and not CAT_EXPLICIT.search(user_text)
+                                    and not _cat_form_said
                                     and slots.get("cat")
                                     and slots["cat"] != known["cat"]):
                     # 保留 known 的品类，丢掉本轮推出来的

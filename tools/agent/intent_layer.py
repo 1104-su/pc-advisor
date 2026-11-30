@@ -130,7 +130,16 @@ _STAT_PAT = (
     r"最便宜|最贵|最强|最轻|最重|最高|最低|最大|最小|"
     r"性价比最高|最划算|"
     r"哪个.{0,4}(最|牌)|哪台.{0,2}最|"
-    r"有几个|有多少|多少个|几款"
+    r"有几个|有多少|多少个|几款|"
+    # 🔴 2026-11-30：**补上实测漏掉的统计问法**（163 条保持集里 2 条被误判）。
+    #
+    #    「销量最好的是哪个」   gold=analyze → 被判成 state_range
+    #    「整体价格区间是多少」  gold=analyze → 同上
+    #
+    #    这两句都是**在问全库统计量**，只是没用「几台/平均」这类词。
+    r"销量|卖得最好|卖最好|最畅销|"
+    r"价格(区间|范围|跨度|分布)|区间|跨度|"
+    r"价位(区间|范围|分布)"
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -544,6 +553,26 @@ def _is_question_negation(t):
     #    判据：出现"别的/其他/别家/选择"这类**指向其他候选**的词，就不算追问当前。
     if re.search(r"别的|其他|别家|选择|候选", t):
         return False
+
+    # 🔴 2026-11-30：**整句在提需求时，疑问式否定让位**。
+    #
+    #    163 条保持集实测被抓到的：
+    #      「萌新想要配置3w左右的电脑(包括显示器),打游戏性能要好,
+    #        帧数啥的尽量高一些,rgb可以不要,求推荐」
+    #      gold=state_new_need  模型=state_new_need  → 被这条判成 ask_current
+    #
+    #    「rgb可以不要」里的"不要"命中了否定词，但整句是在
+    #    **提需求**（3w / 打游戏 / 帧数高 / 求推荐）。
+    #
+    #    判据：有强需求信号 → 不是疑问式否定。
+    _STRONG_NEED_SIGNAL = re.search(
+        r"求推荐|推荐一下|想要|想配|想买|帮我配|帮我选|"
+        r"\d+\s*[wW万元]|\d{3,5}\s*元|预算|"
+        r"打游戏|剪视频|写代码|跑模型|做设计|办公|学习|"
+        r"性能要好|性能够|帧数|配置", t)
+    if _STRONG_NEED_SIGNAL:
+        return False
+
     if not _NEG_WORD.search(t):
         return False
     if _QUESTION_TAIL.search(t):
@@ -771,7 +800,21 @@ def classify(text, focus=None, allow_model=True):
     _BUILD_HINT = re.search(r"(配|装|组)", t)
     if _COUNT_ASK and not _MORE_HINT and not _BUILD_HINT:
         return agent.INTENT_ANALYZE, "rule:问数量（统计全库）"
-    if _WANT_MANY:
+    # 🔴 2026-11-30：**有需求描述时，「有哪些」不是复数词**。
+    #
+    #    163 条保持集实测被抓到的：
+    #      「适合大学生的游戏本有哪些推荐?」
+    #      gold=state_new_need  模型=state_new_need  线上=list_others
+    #
+    #    用户是在**提需求**（人群+品类+要推荐），不是"再给我几台看看"。
+    #    `_WANT_MANY` 的 `哪些|都有哪些` 命中就判成 list_others，太粗。
+    #
+    #    判据：句中有需求描述（人群/专业/用途/预算/场景/属性词）→ 不判复数词。
+    _NEED_DESC = re.search(
+        r"(适合|推荐|配置|要求|需求|用来|主要|预算|价位|\d{3,5}\s*元|"
+        r"学生|大学生|研究生|专业|宿舍|办公|设计|剪辑|编程|游戏|"
+        r"轻薄|便携|耐用|几年)", t)
+    if _WANT_MANY and not _NEED_DESC:
         return agent.INTENT_LIST_OTHERS, "rule:复数词（要多台）"
     if _WANT_SWITCH:
         return agent.INTENT_REFUSE_SWITCH, "rule:换台语气"
@@ -909,7 +952,11 @@ def classify(text, focus=None, allow_model=True):
     #    但它是**换台**：用户已经看到一台了，说"再来一台"= 换。
     #    对比「来一台」才是委托（还没看过任何东西）。
     #    另外排除「还有」，同理。
-    if re.search(r"(随便|随意|你|帮我|给我)?\s*(推荐|挑|选|来|整)(一|几个|个|台)", t) \
+    # ⚠️ 2026-11-30：**「几个」不在这条规则里**。
+    #    实测「再推荐几个」被判成"委托挑一台"→ state_new_need，
+    #    但「几个」明显是多个 → list_others。
+    #    单数量词（一/个/台）才是"挑一个"的意思。
+    if re.search(r"(随便|随意|你|帮我|给我)?\s*(推荐|挑|选|来|整)(一|个|台)", t) \
             and not re.search(r"换|不要|别的|其他|再来|还有|再给|下一个", t):
         return agent.INTENT_STATE_NEW_NEED, "rule:委托挑选（要一台，不是不要）」"
 
@@ -1015,11 +1062,21 @@ def classify(text, focus=None, allow_model=True):
             return (agent.INTENT_ASK_CURRENT,
                     "rule:主语是当前这台且问匹配度（模型判 state_range，纠回问当前这台）")
 
-    # 6. 模型判不出，但规则有个非 unknown 的答案 → 给规则一个机会。
-    if m_lab == agent.INTENT_UNKNOWN:
-        rule_lab = agent._classify_intent_rule(t, focus)
-        if rule_lab != agent.INTENT_UNKNOWN:
-            return rule_lab, "rule:模型判不出，退回规则"
+    # 6. 🔴 2026-11-30：**模型判 unknown 时，规则不许覆盖。**
+    #
+    #    原逻辑：「模型判不出，但规则有个非 unknown 的答案 → 给规则一个机会」。
+    #    163 条保持集实测，这条改坏了 4 条：
+    #
+    #      「不太懂这个」  gold=unknown 模型=unknown → 线上 ask_current ✗
+    #      「嗯嗯 那个」   gold=unknown 模型=unknown → 线上 ask_current ✗
+    #      「行吧」       gold=unknown 模型=unknown → 线上 refuse_switch ✗
+    #      「先这样吧」    gold=unknown 模型=unknown → 线上 refuse_switch ✗
+    #
+    #    **模型说 unknown 往往是对的** —— 用户确实没说明白，
+    #    或者只是语气词。这时规则硬猜（追问/换台）反而错。
+    #
+    #    这和项目原则一致：模型为主，规则兜底。
+    #    兜底是「模型错了才出手」，不是「模型不确定就抢答」。
 
     # 7. 🔴 2026-11-21：**analyze 意图的否决层**。
     #
