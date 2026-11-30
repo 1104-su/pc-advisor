@@ -101,6 +101,21 @@ def wants_build(text, slots=None):
         return True
 
     # ③ 原话里提到台式（即使槽位还没识别出来）
+    #
+    # _DESKTOP_NEGATED
+    # 🔴 2026-11-30：**「不让放台式机」是否定约束，不是需求**（对抗测试抓到）。
+    #
+    #    「宿舍不让放台式机，六千预算能买个能打永劫无间的本吗」
+    #      → DESKTOP_PAT 命中「台式机」→ wants_build=True → 出装机单 ✗
+    #
+    #    用户要的是句子末尾那个「本」。
+    _DESKTOP_NEGATED = re.compile(
+        r"(不让|不要|不能|放不下|没地方|没位置|不方便|没法|占地方|带不走)"
+        r".{0,8}(台式|主机|塔式)")
+    # .{0,6} 太窄：「买个能打永劫无间的本吗」中间隔了 11 个字
+    _WANTS_NOTEBOOK = re.compile(r"[买个要想要].{0,20}本[吗呢？?。]?$|笔记本|轻薄本|游戏本")
+    if _DESKTOP_NEGATED.search(t) and _WANTS_NOTEBOOK.search(t):
+        return False
     if DESKTOP_PAT.search(t):
         return True
 

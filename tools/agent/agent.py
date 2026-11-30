@@ -5069,6 +5069,19 @@ def extract_slots(user_text):
     s = guard_carry(s, user_text)
     # 2026-11-30：「三四年」这类区间取下限（模型在此完全随机）
     s = guard_years(s, user_text)
+
+    # 🔴 2026-11-30：**说了「本/笔记本」就不该判成台式装机**（对抗测试）。
+    #
+    #    「宿舍不让放台式机，六千预算能买个能打永劫无间的本吗」
+    #      slots: cat=gaming ✓ budget=6000 ✓ —— 但走了 build_pc 出装机单
+    #
+    #    「不让放台式机」里的「台式机」是否定约束，不是需求。
+    #    句子末尾的「本」才是他要的东西。
+    if re.search(r"[买个要推荐](一)?[台个]?.{0,6}本|笔记本", user_text or ""):
+        if s.get("cat") == "desktop":
+            s = dict(s)
+            s["cat"] = "gaming" if "gaming" in (s.get("purpose") or []) else "thin"
+            s["_catFromBen"] = True
     # 2026-11-30：「不限预算」→ 标记，让 missing_required 不再追问预算
     if _NO_LIMIT_PAT.search(user_text or "") and not s.get("budget"):
         s = dict(s) if not isinstance(s, dict) else s
@@ -7292,6 +7305,122 @@ def _db_field_stats(field_pat, cats=None, brand=None):
 
 
 
+# 🔴 2026-11-30：**台式机配件库查询**（用户实测 21:53）。
+#
+#    「列出库里所有台式机型号的显卡，我要带链接的」
+#    → 「台式机里没有符合条件且有链接的机型。」
+#
+#    原因：机型池里 desktop 是 **0 台** —— 台式机全走装机路径，
+#    配件在 data/parts.json，`_try_db_query` 只查机型池，从来查不到。
+#
+#    但数据全都在：parts.json 里 gpu 有 38 个，每个带 url + price。
+_PARTS_KIND = {
+    "显卡": "gpu", "gpu": "gpu", "GPU": "gpu", "独立显卡": "gpu",
+    "处理器": "cpu", "cpu": "cpu", "CPU": "cpu",
+    "内存": "ram", "内存条": "ram", "ram": "ram",
+    "固态": "ssd", "固态硬盘": "ssd", "ssd": "ssd", "硬盘": "storage",
+    "存储": "storage", "storage": "storage",
+    "主板": "motherboard", "motherboard": "motherboard",
+    "电源": "psu", "psu": "psu",
+    "机箱": "case", "case": "case",
+    "散热": "cooler", "水冷": "cooler", "cooler": "cooler",
+}
+
+
+def _parts_data():
+    """读 data/parts.json（失败返回空 dict）。"""
+    try:
+        import io as _io
+        import json as _json
+        import os as _os
+        _here = _os.path.dirname(_os.path.abspath(__file__))
+        for _p in (_os.path.join(_here, "..", "..", "data", "parts.json"),
+                   _os.path.join(_here, "data", "parts.json")):
+            if _os.path.exists(_p):
+                return _json.load(_io.open(_p, encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+
+def _try_parts_query(text):
+    """台式机配件清单查询 —— 返回 markdown 表格或 None。
+
+    只在「明确问配件 + 明确台式/装机」时触发，不抢笔记本的活。
+    """
+    t = text or ""
+    # _PARTS_NO_NB
+    # 🔴 2026-11-30：**没说笔记本时，配件词直接按配件库查**（用户实测）。
+    #
+    #    「列出所有显卡的型号和链接」→ 原来追问「你要笔记本还是台式机？」
+    #
+    #    但「所有显卡」本身就是配件清单的意思：显卡配件库有 38 个，
+    #    笔记本的显卡是焊死的、不存在"配件"这个概念。
+    #
+    #    判据：
+    #      · 只说了笔记本 → 不查配件（那是内嵌显卡，走机型池）
+    #      · 说了台式机/装机/配件/主机 → 查配件
+    #      · 都没说 → 查配件（用户说"所有"，范围就是全部）
+    _only_nb = (re.search(r"笔记本|轻薄本|游戏本", t)
+                and not re.search(r"台式|装机|组装|主机|配件|DIY", t))
+    if _only_nb:
+        return None
+
+    # _ADV_FIX ①
+    # 🔴 2026-11-30：**配件词 + 「都有什么/有哪些」= 要清单**（对抗测试抓到）。
+    #
+    #    「内存条都有什么」→ 原来走 clarify「升级件的预算大概多少」
+    #
+    #    用户是在问"库里有哪些内存条"，不是要推荐配置。
+    # _PARTS_ASK_LIST_V2
+    # 有配件词 + 有"要清单"的语气 → 直接查配件库，不再要求说品类。
+    #   「内存条都有什么」→ 该查
+    #   「显卡怎么样」    → 不该查（没有要清单的语气）
+    _PART_WORD = re.compile(
+        r"内存条|内存|固态|硬盘|显卡|CPU|cpu|处理器|主板|电源|机箱|散热|水冷")
+    _ask_list = re.compile(
+        r"都有(什么|哪些|啥)|有哪些|列(出|一下)|清单|所有|全部|型号和链接")
+
+    _is_list_q = bool(_PART_WORD.search(t) and _ask_list.search(t))
+    if not _is_list_q and not re.search(r"台式|装机|组装|主机|配件|DIY", t):
+        return None
+    # 找配件类别（最长匹配优先）
+    kind = None
+    label = None
+    for k in sorted(_PARTS_KIND, key=len, reverse=True):
+        if k in t:
+            kind = _PARTS_KIND[k]
+            label = k
+            break
+    if not kind:
+        return None
+    # 统计量（平均/最便宜）让给 analyze
+    if re.search(r"平均|中位|最便宜|最贵|总共|一共", t):
+        return None
+
+    data = _parts_data()
+    node = data.get(kind) or {}
+    items = node.get("items") or []
+    if not items:
+        return None
+
+    _label_cn = node.get("label") or label or kind
+    _with_url = [x for x in items if x.get("url")]
+    _rows = []
+    for x in _with_url:
+        _nm = (x.get("name") or "").replace("|", "/")
+        _pr = x.get("price")
+        _rows.append("| [%s](%s) | %s |"
+                     % (_nm, x.get("url"),
+                        ("¥" + _money(_pr)) if _pr else "—"))
+    # 没提台式/装机时不说「台式机」—— 用户说的是「所有显卡」
+    _scope_p = ("台式机" if re.search(r"台式|装机|组装|主机|DIY", t)
+                else "装机")
+    return ("库里%s%s配件 %d 个（带链接）：\n\n"
+            "| 型号 | 参考价 |\n|---|---|\n%s"
+            % (_scope_p, _label_cn, len(_with_url), "\n".join(_rows)))
+
+
 def _try_db_query(text):
     """识别「查库」并直接回答。返回 reply 字符串，或 None 表示不处理。
 
@@ -7310,7 +7439,18 @@ def _try_db_query(text):
       但这里不做上下文判断（会引入不确定性），
       只要求有明确的规格词（32G / RTX5060 这种）。
     """
+
     t = text or ""
+
+    # 🔴 2026-11-30：台式机配件清单优先（机型池里没有台式机）
+    # ⚠️ 必须在 t 定义之后调用 —— 之前写在前面，
+    #    t 未定义 → NameError → 被 except 吞掉 → 配件查询一直没生效。
+    try:
+        _pq = _try_parts_query(t)
+        if _pq:
+            return _pq
+    except Exception:
+        pass
 
     # 范围：有「库里」字样，或者是明确的存在性+规格问法
     # 🔴 2026-11-30：**范围词不只「库里」**（用户实测）。
@@ -7330,9 +7470,14 @@ def _try_db_query(text):
         r"(RTX\s*\d{4}|GTX\s*\d{3,4}|RX\s*\d{4}|MX\s*\d{3}|"
         r"i[3579]\s*-?\s*\d{4,5}\w*|R[3579]\s*\w+|"
         r"Ultra\s*\d\s*\d{3}\w*|\d{2,3}\s*G(?:B)?)", t, re.I)
+    _count_q = bool(re.search(r"(几台|多少个|多少台|几款|数量)", t))
     _exist_q = bool(re.search(r"有没有|是否有|有.{0,12}吗", t))
+    # _ADV_FIX ②
+    # 2026-11-30：**「有几台」+ 规格词 = 查库计数**（对抗测试抓到）。
+    #   「RTX5060的机器有几台」→ 原来缺范围词没拦住 → 追问品类。
 
-    if not _has_scope and not (_exist_q and _spec_kw):
+    if not _has_scope and not (_exist_q and _spec_kw) \
+       and not (_count_q and _spec_kw):
         return None
 
     # 「有 X 的机器吗」是存在性查询，不算"要清单"
@@ -7367,6 +7512,38 @@ def _try_db_query(text):
             return ("有，库里 %d 台带 %s，最便宜的 ¥%s 起。"
                     "要我给你列几台吗？" % (len(hit), key, _money(lo)))
         return "库里没有带 %s 的机型。" % key
+
+    # ②a _COUNT_BRANCH
+    # 🔴 2026-11-30：**「X 有几台」单独处理**（对抗测试抓到）。
+    #
+    #    「RTX5060的机器有几台」→ 范围判定过了，但没有分支接住 → 返回 None
+    #    → 落到普通流程 → 追问「你要笔记本还是台式机？」
+    #
+    #    这句要的是**台数**，不是存在性（有没有）也不是清单（列出来）。
+    if _count_q and _spec_kw:
+        key = re.sub(r"\s+", "", _spec_kw.group(1)).upper()
+        try:
+            _cpool = _pool_offers_for_lookup(None)
+        except Exception:
+            _cpool = []
+        _chit = []
+        for o in _cpool:
+            gp = o.get("gpu")
+            gp = (gp.get("model") if isinstance(gp, dict) else gp) or ""
+            ck = o.get("chip")
+            ck = ck if isinstance(ck, str) else ""
+            blob = ((o.get("name") or "") + (o.get("spec") or "")
+                    + gp + ck).upper()
+            if key in re.sub(r"\s+", "", blob):
+                _chit.append(o)
+        if not _chit:
+            return "库里没有带 %s 的机型。" % key
+        _cps = sorted(x.get("price") or 0 for x in _chit if x.get("price"))
+        _cn = len(_chit)
+        if _cps:
+            return ("库里带 %s 的机型 %d 台，¥%s 到 ¥%s。要列出来吗？"
+                    % (key, _cn, _money(_cps[0]), _money(_cps[-1])))
+        return "库里带 %s 的机型 %d 台。" % (key, _cn)
 
     # ②b 🔴 2026-11-30：**查库要链接**（用户实测）。
     #
@@ -7406,15 +7583,19 @@ def _try_db_query(text):
             # _DB_TABLE_FMT
             # 🔴 2026-11-30：**改成表格**（用户要求「结构化输出，表格形式」）。
             _show = _picked[:15]
-            _rows2 = ["| 机型 | 到手价 | 配置 |", "|---|---|---|"]
+            # _BRAND_COL
+            # 2026-11-30：加品牌列 —— 用户说「列出所有联想品牌的电脑」时，
+            # 表格里看不到「联想」二字，他不知道过滤生效了。
+            _rows2 = ["| 机型 | 品牌 | 到手价 | 配置 |", "|---|---|---|---|"]
             for _o3 in _show:
                 _pr3 = _o3.get("price")
                 _nm3 = _o3.get("name") or ""
                 _u3 = _o3.get("url") or ""
                 _cell = ("[%s](%s)" % (_nm3, _u3)) if _u3 else _nm3
-                _sp3 = (_o3.get("spec") or "")[:40].replace("|", "/")
-                _rows2.append("| %s | %s | %s |"
-                              % (_cell,
+                _sp3 = (_o3.get("spec") or "")[:36].replace("|", "/")
+                _bd3 = (_o3.get("brand") or "—").replace("|", "/")
+                _rows2.append("| %s | %s | %s | %s |"
+                              % (_cell, _bd3,
                                  ("¥" + _money(_pr3)) if _pr3 else "—",
                                  _sp3 or "—"))
             _scope2 = ("%s里" % _cat_nm2) if _cat_nm2 else "库里"
@@ -7463,15 +7644,16 @@ def _try_db_query(text):
                  and (not _cats3 or o.get("cat") in _cats3)]
         if _hit3:
             _show3 = _hit3[:15]
-            _rows3 = ["| 机型 | 到手价 | 配置 |", "|---|---|---|"]
+            _rows3 = ["| 机型 | 品牌 | 到手价 | 配置 |", "|---|---|---|---|"]
             for _o4 in _show3:
                 _nm4 = _o4.get("name") or ""
                 _url4 = _o4.get("url") or ""
                 _pr4 = _o4.get("price")
                 _cell4 = ("[%s](%s)" % (_nm4, _url4)) if _url4 else _nm4
-                _sp4 = (_o4.get("spec") or "")[:40].replace("|", "/")
-                _rows3.append("| %s | %s | %s |"
-                              % (_cell4,
+                _sp4 = (_o4.get("spec") or "")[:36].replace("|", "/")
+                _bd4 = (_o4.get("brand") or "—").replace("|", "/")
+                _rows3.append("| %s | %s | %s | %s |"
+                              % (_cell4, _bd4,
                                  ("¥" + _money(_pr4)) if _pr4 else "—",
                                  _sp4 or "—"))
             _more3 = ("（共 %d 台，先列前 %d 台）" % (len(_hit3), len(_show3))
@@ -8255,7 +8437,7 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
             reply = ("你说的这个指标我库里没有。价格只记了到手价、原价和国补三项；"
                      "销量、排名、好评率也一项都没采。\n"
                      "先把预算和用途告诉我，我在有据可查的范围内给你挑。")
-        return {"stage": "compare", "slots": dict(known or {}), "reply": reply,
+        return {"stage": "analyze", "slots": dict(known or {}), "reply": reply,
                 "focus": focus, "focusName": o["name"] if o else None,
                 "questions": [], "warnings": [],
                 "dataAsOf": core.data_as_of(),
@@ -9014,6 +9196,32 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
             slots["_catInferred"] = True
             _infer_cat_from_purpose = True
             miss = []
+
+    # 🔴 2026-11-30：**cat + purpose 都有、只缺预算 → 推断预算直接推**（对抗测试）。
+    #
+    #    「适合大学生的游戏本有哪些推荐?」
+    #      intent=state_new_need ✓ cat=gaming ✓ purpose=['gaming'] ✓
+    #      → 只因缺 budget 就追问「游戏本的预算大概多少」✗
+    #
+    #    用户说的是「有哪些推荐」，是在要推荐。给个中位预算先推一台，
+    #    不合适他会说「太贵/太便宜」，一句话就调 —— 比先问一轮体验好。
+    _infer_budget_for_need = False
+    if (miss == ["预算"]
+            and slots.get("cat")
+            and slots.get("purpose")):
+        _pur3 = set(slots.get("purpose") or [])
+        _cat3 = slots.get("cat")
+        if _cat3 == "gaming" or "gaming" in _pur3:
+            _def_budget = 8000
+        elif _cat3 == "desktop":
+            _def_budget = 7000
+        else:
+            _def_budget = 6000
+        slots = dict(slots)
+        slots["budget"] = _def_budget
+        slots["_budgetInferred"] = True
+        miss = []
+        _infer_budget_for_need = True
 
     # 只有用途没有预算 → 推断品类，只问预算
     if _infer_cat_purpose_only and "品类" in miss:
