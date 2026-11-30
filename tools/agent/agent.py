@@ -4016,6 +4016,7 @@ _WANT_ALL_VERB = re.compile(
 _WANT_ALL_LINK = re.compile(
     r"(链接|网址|url|地址).{0,6}(都|全部|所有|发|给|列|要|想)"
     r"|(这些|那些|上面).{0,4}链接"
+    r"|带链接|要有链接|加链接|附链接"
     r"|想能点击|要能点|点了能跳|可以点")
 
 
@@ -5069,6 +5070,30 @@ def extract_slots(user_text):
     s = guard_carry(s, user_text)
     # 2026-11-30：「三四年」这类区间取下限（模型在此完全随机）
     s = guard_years(s, user_text)
+
+    # _CAN_UPGRADE_Q
+    # 🔴 2026-11-30：**「能加内存吗」是问当前这台的扩展性**（多轮测试抓到）。
+    #
+    #    实测：「预算7000写代码」→ 推了 MateBook 14
+    #          「能加内存吗」→ 「升级件的预算大概多少？」✗
+    #
+    #    「内存」触发了 cat='upgrade'，但用户在问这台机器能不能加，
+    #    不是在买内存条。
+    #
+    #    判据：有「能/可以/支持/加/换/扩」动词 + 配件词 + 不是"买/要/推荐"
+    if s.get("cat") == "upgrade":
+        # ⚠️ 只有「能不能/可不可以/支持吗」这类**能力问法**才算问当前这台。
+        #    「换个固态」「换一块固态」是明确要换配件，不能清。
+        #    （第一版把「换」也算进去了，立刻被快照测试抳到：
+        #      「换个固态」cat 从 upgrade → None，回归红了。）
+        _can = re.search(r"(能不能|可不可以|能加|能换|能扩|能升|"
+                        r"支持.{0,4}(加|换|扩|升)|可以加|可以换|"
+                        r"能不能加|能不能换)", user_text or "")
+        _buy = re.search(r"(买|购买|要一|来一|推荐|多少钱|价格|报价|换个|换一)", user_text or "")
+        if _can and not _buy:
+            s = dict(s)
+            s["cat"] = None
+            s["_askedUpgrade"] = True
 
     # 🔴 2026-11-30：**说了「本/笔记本」就不该判成台式装机**（对抗测试）。
     #
@@ -7672,6 +7697,15 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
         focus=None, verbose=False):
     """对外入口：保证每个分支都把 known 带回去，前端才能续上状态。"""
 
+    # _FOCUS_FROM_KNOWN
+    # 🔴 2026-11-30：**从 known._lastFocus 恢复 focus**（多轮对抗测试）。
+    #
+    #    前端只传 known，不传 focus 参数。
+    #    于是每一轮 focus 都是 None，
+    #    「这台/它/能加内存吗」全部失去指代对象。
+    if focus is None and isinstance(known, dict):
+        focus = known.get("_lastFocus") or None
+
     # _DB_QUERY_WIRED
     # 🔴 2026-11-30：**查库先拦**（用户实测反馈）。
     #
@@ -7727,6 +7761,32 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
             or _WANT_ALL_LINK.search(user_text or ""))
         if _is_want_all:
             _ctx_hint = ""
+            # ⚠️ _kn 必须在此处定义——后面的字段承接要用它。
+            #    原来它写在字段承接之后，导致 NameError 被 except 吞掉。
+            _kn = known or {}
+
+            # 🔴 2026-11-30：**字段查询也能被承接**（多轮对抗测试 mt6）。
+            #
+            #    「库里有哪些显卡」→ analyze，slots={'_dbField':'显卡'}
+            #    「都要」→ 原来追问品类 ✗
+            #
+            #    用户上一轮查的是显卡，说「都要」就是把那个清单全给我。
+            # ⚠️ 品牌优先于字段：
+            #    「列出所有联想品牌的电脑」后说「这些链接我想能点击」，
+            #    要的是**联想那 94 台**，不是上一轮的字段分布。
+            _db_field_ctx = _kn.get("_dbField") if not _kn.get("_dbBrand") else None
+            if _db_field_ctx:
+                try:
+                    _fq = _try_parts_query(_db_field_ctx + " 都有什么")
+                    if not _fq:
+                        _fq = _try_db_query("库里所有的" + _db_field_ctx)
+                    if _fq:
+                        return {"stage": "analyze", "slots": dict(_kn),
+                                "reply": _fq, "known": dict(_kn),
+                                "questions": [], "warnings": [],
+                                "focus": None, "focusName": None}
+                except Exception:
+                    pass
             _kn = known or {}
             # 查库留下的品牌上下文优先
             if _kn.get("_dbBrand") and not _ctx_hint:
@@ -7814,6 +7874,33 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
 
     out = _run(user_text, known=known, asked=asked, last_stage=last_stage,
                seen=seen, focus=focus, verbose=verbose)
+    # _MT_FOCUS_SYNC
+    # 🔴 2026-11-30：**focus 必须进 known**（多轮对抗测试抓到）。
+    #
+    #    实测：「预算7000，写代码」→ recommend，focus=add-matebook14-2026
+    #          但 known 里没有 focus
+    #          → 下一轮「能加内存吗」不知道"这台"是哪台
+    #          → 答「这台是 DDR5 32G 套条，到手 3600 元」✗（当成要买内存条）
+    #
+    #    用户每说一次"这台/它/那台"，都要靠 focus 定位。
+    try:
+        if isinstance(out, dict):
+            _f = out.get("focus") or focus
+            if _f:
+                # ⚠️ 必须合并传入的 known——
+                #    recommend 分支不返回 known，out.get("known") 是 None。
+                #    只用它会建出一个只有 _lastFocus 的空字典，
+                #    把 budget/purpose/cat 全丢了（实测确认）。
+                # 三个来源合并：传入的 known → 本轮 slots → out.known
+                _kn2 = dict(known or {})
+                _kn2.update(out.get("slots") or {})
+                _kn2.update(out.get("known") or {})
+                _kn2["_lastFocus"] = _f
+                out["known"] = _kn2
+                if not out.get("slots"):
+                    out["slots"] = dict(_kn2)
+    except Exception:
+        pass
     # 统一兜底：任何分支漏返 known 都会让下一轮从零开始。
     # 实测 2026-11-11：clarify 分支漏返，导致「要 32G 内存」的硬约束
     # 在第二轮直接消失，「换一台」推出来的机器完全不满足用户说过的条件。
@@ -9124,6 +9211,30 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
     except Exception as _e:
         # 装机模块出错不能拖垮整个对话 —— 记日志，继续走正常推荐
         print("[agent] 装机分支失败: %r" % _e, flush=True)
+
+    # _UPGRADE_ANSWER
+    # 🔴 2026-11-30：**有 focus 时问扩展性 = 问这台机器**，不追问品类（多轮测试）。
+    #
+    #    「能加内存吗」+ focus=add-matebook14-2026
+    #    → 原来 clarify「你要笔记本还是台式机？」✗
+    #
+    #    用户明明在问刚才那台能不能加内存。
+    # ⚠️ 用 asks_about_current，不用 refers_to_current——
+    #    「能加内存吗」没有“这台/它”这类指代词，refers_to_current=False，
+    #    但它确实是在问当前这台（asks_about_current=True）。
+    if (focus and asks_about_current(user_text)
+            and re.search(r"(能|可以|支持|能不能|可不可以)\s*"
+                          r"(加|换|扩|升).{0,4}(内存|硬盘|固态|存储)", user_text or "")):
+        _uo = core.get_offer(focus)
+        if _uo:
+            _rep = answer_followup(user_text, _merge_offer(
+                _uo, (known or {}).get("_askedTopics")))
+            return {"stage": "followup", "slots": dict(known or {}),
+                    "reply": _rep, "focus": focus, "focusName": _uo["name"],
+                    "known": dict(known or {}),
+                    "dataAsOf": core.data_as_of(),
+                    "outside_products": check_outside_products(_rep),
+                    "untraceable_numbers": [], "fabricated_words": []}
 
     miss = core.missing_required(slots)
     assume_note = []
