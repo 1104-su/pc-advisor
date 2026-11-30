@@ -1,0 +1,862 @@
+/* ══════════════════════════════════════════════════════════════════
+   选机助手 · 对话页 v2 样式
+   ────────────────────────────────────────────────────────────────
+   风格完全对齐向导页（wizard.html）：
+     · 无衬线字体
+     · 居中窄栏 + 卡片流（向导是单卡片，对话是消息卡片流）
+     · 大圆角 12-14px + 柔和投影
+     · 蓝紫主色 #3d5afe
+   ══════════════════════════════════════════════════════════════════ */
+
+:root{
+  /* 向导的 token（原样搬过来） */
+  --bg:#f7f8fa;
+  --surface:#fff;
+  --ink:#1a1d21;
+  --ink2:#4a5058;
+  --ink3:#8a919b;
+  --accent:#3d5afe;
+  --accent-hover:#3049e0;
+  --accent-2:#3049e0;
+  --accent-soft:#eef1ff;
+  --accent-line:#c5cdfd;
+  --line:#e4e7ec;
+  --line2:#eef0f3;
+  --line-strong:#d5d8dd;
+  --radius:14px;
+  /* 布局 */
+  --side-w:212px;
+  --col:640px;          /* 内容列宽：hero / 消息 / 输入区 共用，改一处全变 */
+  --serif:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --m:62ch;
+  /* 功能色（配件类型标识，保留） */
+  --teal:#0F8B8D;  --teal-soft:#E6F5F5;  --teal-line:#BFE3E3;
+  --violet:#6B4FBB;--violet-soft:#F1EEFC;--violet-line:#D9CFF3;
+  --amber:#B0740E; --amber-soft:#FCF3E0; --amber-line:#EFDCB4;
+  --warn:#8A5B0B;  --warn-bg:#FAF3E3;
+  --price:#C2532F;
+  --rose:#B5497C;  --rose-soft:#FBEDF3; --rose-line:#EFC9DA;
+  --bad:#8E2F2F;
+  --shadow:0 1px 3px rgba(16,24,40,.05),0 1px 2px rgba(16,24,40,.03);
+  --shadow-lift:0 4px 12px rgba(16,24,40,.08);
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html{height:100%}
+body{
+  height:100%;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:var(--serif);
+  font-size:14px;
+  overflow:hidden;
+}
+
+/* ════════════════ 左侧会话栏 ════════════════ */
+.side{
+  position:fixed;left:0;top:0;bottom:0;width:var(--side-w);
+  background:var(--surface);border-right:1px solid var(--line);
+  display:flex;flex-direction:column;z-index:30;
+  transition:transform .22s ease;
+}
+.side-top{padding:14px 12px 10px}
+.new-chat{
+  display:flex;align-items:center;justify-content:center;gap:6px;
+  width:100%;padding:10px 10px;
+  border:1.5px solid var(--accent-line);border-radius:12px;
+  background:var(--accent-soft);color:var(--accent);
+  font-size:13px;font-weight:600;cursor:pointer;
+  transition:all .15s;
+}
+.new-chat:hover{background:var(--accent);color:#fff;border-color:var(--accent)}
+.new-chat .nc-plus{font-size:15px;line-height:1;display:flex;align-items:center}
+.new-chat .nc-text{line-height:1;display:flex;align-items:center}
+.sess-list{flex:1;min-height:0;overflow-y:auto;padding:2px 8px 8px}
+.sess-empty{font-size:12px;color:var(--ink3);text-align:center;padding:20px 6px}
+.sess{
+  padding:9px 11px;border-radius:10px;cursor:pointer;font-size:12.6px;
+  color:var(--ink2);margin-bottom:3px;position:relative;
+  transition:background .12s;
+}
+.sess:hover{background:var(--accent-soft)}
+.sess.cur{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.sess-del{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  opacity:0;font-size:11px;color:var(--ink3);background:none;border:none;
+  cursor:pointer;padding:2px 4px;
+}
+.sess:hover .sess-del{opacity:1}
+.sess-del:hover{color:var(--bad)}
+.side-foot{padding:10px 14px;font-size:10.5px;color:var(--ink3);
+  border-top:1px solid var(--line)}
+.side-btn{
+  position:fixed;left:10px;top:10px;z-index:31;
+  width:34px;height:34px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface);
+  font-size:15px;cursor:pointer;display:none;
+  align-items:center;justify-content:center;
+}
+.side-mask{position:fixed;inset:0;background:rgba(16,24,40,.4);z-index:29;display:none}
+
+/* ════════════════ 顶栏 ════════════════ */
+.topbar{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 24px;height:44px;flex:none;
+  border-bottom:1px solid var(--line);background:var(--surface);
+}
+.live{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--ink3)}
+.live .dot{width:8px;height:8px;border-radius:50%;background:#d0d3d8;display:inline-block}
+.live .dot.ok{background:#12a150}
+.live .dot.bad{background:#e04444}
+.topbar-right{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--ink3)}
+#pool{font-weight:500}
+.rf{
+  border:1px solid var(--line);background:var(--surface);border-radius:10px;
+  padding:5px 12px;font-size:12px;color:var(--ink2);cursor:pointer;
+  transition:all .15s;
+}
+.rf:hover{border-color:var(--accent-line);color:var(--accent);background:var(--accent-soft)}
+.rf-msg{color:var(--ink3)}
+
+/* ════════════════ 主区域 ════════════════ */
+.app{display:flex;height:100%;margin-left:var(--side-w)}
+.chat{flex:1;display:flex;flex-direction:column;min-width:0}
+.stream{flex:1;overflow-y:auto;padding:28px 0 12px}
+
+/* hero：向导风的居中卡片 */
+.hero{
+  max-width:min(var(--col),100%);margin:0 auto 22px;
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+  padding:30px 32px 26px;
+  animation:fadeUp .3s ease;
+}
+.eyebrow{font-size:11.5px;color:var(--accent);font-weight:600;
+  letter-spacing:.08em;margin-bottom:10px}
+.hero h1{
+  font-family:var(--serif);font-size:24px;line-height:1.4;
+  font-weight:600;letter-spacing:0;margin-bottom:12px;
+}
+.hero h1 em{color:var(--accent);font-style:normal}
+.hero .lede{font-size:13.5px;line-height:1.7;color:var(--ink2);margin-bottom:18px}
+
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.acts button{
+  padding:8px 14px;border-radius:10px;
+  border:1.5px solid var(--line);background:var(--surface);
+  font-size:12.8px;color:var(--ink2);cursor:pointer;transition:all .15s;
+}
+.acts button:hover{border-color:var(--accent-line);background:var(--accent-soft);
+  color:var(--accent)}
+
+.wizard-entry{
+  display:flex;align-items:center;gap:14px;
+  margin-top:20px;padding:13px 16px;
+  border:1.5px solid var(--accent-line);border-radius:12px;
+  background:var(--accent-soft);cursor:pointer;transition:all .15s;
+}
+.wizard-entry:hover{transform:translateY(-1px);box-shadow:var(--shadow-lift)}
+.we-emoji{font-size:22px}
+.we-main{flex:1}
+.we-title{font-size:13.5px;font-weight:600;color:var(--accent)}
+.we-desc{font-size:12px;color:var(--ink2);margin-top:2px}
+.we-arrow{font-size:15px;color:var(--accent);font-weight:600}
+
+/* ── 消息卡片流 ── */
+.msg{max-width:min(var(--col),100%);margin:0 auto 14px;animation:fadeUp .25s ease}
+.msg.user{display:flex;justify-content:flex-end}
+.msg.user .bubble{
+  background:var(--accent);color:#fff;
+  padding:11px 16px;border-radius:14px 14px 4px 14px;
+  max-width:85%;font-size:13.8px;line-height:1.65;
+  white-space:pre-wrap;
+}
+.msg.bot .bubble{
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:4px 14px 14px 14px;
+  padding:16px 20px;font-size:13.8px;line-height:1.7;
+  box-shadow:var(--shadow);
+}
+.msg .who{
+  font-size:11px;color:var(--ink3);margin-bottom:6px;
+  display:flex;align-items:center;gap:5px;
+}
+.msg .who b{color:var(--accent);font-weight:600}
+
+/* markdown 内容 */
+.bubble p{margin:6px 0;font-size:13.5px;line-height:1.7}
+.bubble h2{font-size:15.5px;margin:12px 0 6px;font-weight:600}
+.bubble h3{font-size:14px;margin:10px 0 5px;font-weight:600;color:var(--accent)}
+.bubble li{margin-left:18px;font-size:13.2px;line-height:1.7;color:var(--ink2)}
+.bubble b{color:var(--ink)}
+.bubble a{color:var(--accent);text-decoration:none;border-bottom:1px solid var(--accent-line)}
+
+/* 🔴 2026-11-30：**结果卡片里的链接必须看起来像链接**（用户反馈"链接点不了"）。
+   诊断：HTML 是对的（<a href target=_blank>），但 CSS 只给 .bubble a 定了样式，
+   .ans 容器里的 <a> 继承正文颜色 —— 看不出能点，用户就以为点不了。
+   实测用户原话：「这些链接为啥不能点，给出一个可以跳转点击的不是文字的不好吗」 */
+.ans a,
+.ans-kv a,
+.ans-body a,
+.ans-hd a,
+.md-table a,
+.card a,
+.cmp a,
+.prose a{
+  color:var(--accent);
+  text-decoration:none;
+  border-bottom:1px solid var(--accent-line);
+  font-weight:600;
+  cursor:pointer;
+}
+.ans a:hover,
+.ans-kv a:hover,
+.ans-body a:hover,
+.md-table a:hover,
+.card a:hover,
+.prose a:hover{
+  border-bottom-width:2px;
+  color:var(--accent-d);
+}
+/* 机型名那一行的链接：字号和价格区分开，但要能看出可跳转 */
+.ans-kv .rv.nm a{font-weight:700}
+/* 外部链接小箭头，暗示"点了会跳走" */
+.ans a[target="_blank"]::after,
+.ans-kv a[target="_blank"]::after,
+.md-table a[target="_blank"]::after{
+  content:" ↗";
+  font-size:.85em;
+  opacity:.55;
+}
+.bubble a:hover{border-bottom-width:2px}
+
+/* ══════════════ 固定字段版回答卡（.ans）══════════════════════════
+   🔴 2026-11-27：app.js 的 ansCard() 一直在生成这套结构，
+   但那次 CSS 重构把它的样式**整块丢了** —— .ans / .ans-hd / .lbl /
+   .ans-sec / .gap / .blk 一个都不剩；而且 .ans-kv 的子元素选择器
+   写的是 .k/.v，JS 实际输出的是 .rk/.rv，根本对不上。
+
+   后果（用户截图）：「结论」那一段十几句话整段加粗，糊成一堵墙；
+   「机型」「数据快照」两行叠成一列文字，价格也不突出。
+
+   ⚠️ 这套结构影响的不止是深链接，recommend / followup 的卡片都走它。 */
+.ans{font-size:13.6px;line-height:1.7;color:var(--ink)}
+
+.ans-hd{margin:0 0 12px}
+.ans-hd .lbl{font-size:10.5px;letter-spacing:.1em;color:var(--ink3);
+  font-weight:600;margin-bottom:5px}
+.ans-hd h3{font-size:15.5px;font-weight:600;line-height:1.6;
+  color:var(--ink);letter-spacing:0;margin:0}
+/* 结论只留第一句加粗，后面的话降到正文 —— 模型的 verdict 常常三四句，
+   整段加粗读起来像吵架 */
+.ans-body{margin-top:6px;font-size:13.2px;line-height:1.8;color:var(--ink2)}
+
+.ans-kv{display:grid;grid-template-columns:84px minmax(0,1fr);
+  margin:2px 0 12px;font-size:12.8px;border-top:1px solid var(--line2)}
+.ans-kv .rk,.ans-kv .rv{padding:8px 0;border-bottom:1px solid var(--line2)}
+.ans-kv .rk{color:var(--ink3);white-space:nowrap;padding-right:10px}
+.ans-kv .rv{color:var(--ink);font-weight:500;overflow-wrap:anywhere}
+.ans-kv .rv.nm{font-weight:600;font-size:14px}
+.ans-kv .rv.pr{color:var(--price);font-weight:700;font-size:14.5px}
+
+.ans-sec{margin:14px 0 4px}
+.ans-sec .st{font-size:11px;color:var(--ink3);letter-spacing:.06em;margin-bottom:7px}
+.gap{display:flex;gap:8px;align-items:flex-start;
+  padding:8px 10px;border-radius:9px;margin-bottom:6px;
+  font-size:12.4px;line-height:1.6;background:var(--line2);color:var(--ink2)}
+.gap i{font-style:normal;font-size:10.5px;font-weight:600;flex:none;
+  padding:1px 6px;border-radius:5px;background:var(--surface);color:var(--ink3);
+  border:1px solid var(--line)}
+.gap.hard{background:var(--warn-bg)}
+.gap.hard i{color:var(--warn);border-color:var(--amber-line)}
+.gap.soft{background:var(--amber-soft)}
+.gap.soft i{color:var(--amber);border-color:var(--amber-line)}
+
+.blk{margin:0 0 8px;font-size:12.6px;line-height:1.7;color:var(--ink2)}
+.blk b{display:block;color:var(--ink);font-size:12.8px;margin-bottom:2px}
+.blk p{margin:0}
+
+/* markdown 表格（装机单/参数表） */
+.md-table,table.mdt{
+  width:100%;border-collapse:collapse;font-size:12.6px;
+  margin:10px 0;border-radius:10px;overflow:hidden;
+  border:1px solid var(--line);
+}
+.md-table th,.mdt th{
+  background:var(--accent-soft);color:var(--accent);
+  padding:8px 10px;text-align:left;font-weight:600;white-space:nowrap;
+}
+.md-table td,.mdt td{
+  border-top:1px solid var(--line);
+  padding:7px 10px;color:var(--ink2);
+}
+.md-table tr:hover td,.mdt tr:hover td{background:var(--accent-soft)}
+.md-table td:first-child,.mdt td:first-child{white-space:nowrap;font-weight:500;color:var(--ink)}
+
+/* 候选行（可点击跳详情） */
+.cand{
+  display:flex;align-items:center;gap:8px;
+  padding:8px 12px;border-radius:10px;cursor:pointer;
+  font-size:12.8px;color:var(--accent);
+  border:1px solid var(--accent-line);background:var(--accent-soft);
+  margin:4px 0;transition:all .12s;
+}
+.cand:hover{background:var(--accent);color:#fff}
+
+/* chips / 示例按钮 */
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:9px}
+.chips button{
+  padding:6px 13px;border-radius:999px;
+  border:1.5px solid var(--line);background:var(--surface);
+  font-size:12.3px;color:var(--ink2);cursor:pointer;transition:all .15s;
+}
+.chips button:hover{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent)}
+
+/* ── 底部输入区：向导风的卡片 ── */
+.dock{
+  flex:none;padding:10px 0 14px;
+  background:linear-gradient(180deg,transparent,var(--bg) 40%);
+}
+.dock-inner{max-width:min(var(--col),100%);margin:0 auto}
+.field{
+  display:flex;align-items:center;gap:10px;
+  background:var(--surface);border:1.5px solid var(--line);
+  border-radius:14px;padding:10px 12px;
+  transition:border-color .15s,box-shadow .15s;
+  box-shadow:var(--shadow);
+}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.field textarea{
+  flex:1;border:none;outline:none;resize:none;
+  font-size:14px;font-family:var(--serif);line-height:1.5;
+  max-height:120px;background:transparent;color:var(--ink);
+  padding:0;margin:0;display:block;
+}
+.field textarea::placeholder{color:var(--ink3)}
+.field button{
+  flex:none;padding:9px 20px;border-radius:10px;
+  background:var(--accent);color:#fff;border:none;
+  font-size:13.5px;font-weight:600;cursor:pointer;transition:all .15s;
+}
+.field button:hover{background:var(--accent-hover)}
+.field button:disabled{background:var(--line);cursor:not-allowed}
+.hint{
+  display:flex;justify-content:space-between;
+  max-width:min(var(--col),100%);margin:8px auto 0;
+  font-size:11px;color:var(--ink3);
+}
+kbd{
+  padding:1px 5px;border-radius:5px;background:var(--surface);
+  border:1px solid var(--line);font-size:10.5px;font-family:var(--serif);
+}
+
+/* ════════════════ 右侧数据概览 ════════════════ */
+.rail{
+  width:264px;flex:none;border-left:1px solid var(--line);
+  background:var(--surface);display:flex;flex-direction:column;
+  transition:width .2s,transform .2s;overflow:hidden;
+}
+.rail-hd{
+  display:flex;align-items:center;gap:8px;
+  padding:14px 16px 10px;font-size:12.5px;color:var(--ink2);
+  border-bottom:1px solid var(--line);
+}
+.rail-hd b{color:var(--ink);font-size:12.8px}
+.railBtn{
+  border:none;background:none;font-size:16px;color:var(--ink3);
+  cursor:pointer;padding:2px 6px;
+}
+.railBtn:hover{color:var(--accent)}
+.rail-body,#railBody{flex:1;overflow-y:auto;padding:12px 16px}
+.railTab{
+  position:absolute;right:0;top:120px;
+  writing-mode:vertical-rl;padding:12px 6px;
+  border:1px solid var(--line);border-right:none;border-radius:8px 0 0 8px;
+  background:var(--surface);font-size:12px;color:var(--ink2);cursor:pointer;
+}
+.nowbox{font-size:12.3px;color:var(--ink2)}
+.rg{margin-bottom:12px;border:1px solid var(--line);border-radius:12px;
+  overflow:hidden;background:var(--surface)}
+.rg summary{
+  padding:9px 12px;font-size:12.3px;font-weight:600;color:var(--ink);
+  cursor:pointer;list-style:none;display:flex;justify-content:space-between;
+}
+.rg summary::-webkit-details-marker{display:none}
+.rg summary::after{content:"＋";color:var(--ink3)}
+.rg[open] summary::after{content:"−"}
+.rg-body{padding:2px 12px 10px;font-size:12px;color:var(--ink2);line-height:1.8}
+
+/* ════════════════ 刷新面板 / toast ════════════════ */
+.rf-panel{
+  position:fixed;right:18px;top:56px;width:330px;max-height:70vh;
+  overflow-y:auto;z-index:40;
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--radius);box-shadow:var(--shadow-lift);
+  padding:16px;
+}
+.rf-h{display:flex;justify-content:space-between;align-items:center;
+  margin-bottom:12px;font-size:13.5px}
+.rf-x{border:none;background:none;font-size:14px;cursor:pointer;color:var(--ink3)}
+.rf-group{margin-bottom:14px}
+.rf-group-hd{display:flex;align-items:baseline;gap:8px;
+  padding:0 2px 7px;border-bottom:1px solid var(--line2);margin-bottom:8px}
+.rf-group-hd b{font-size:11.6px;font-weight:600}
+.rf-group-hd span{font-size:10.4px;color:var(--ink3)}
+.rf-opt{
+  display:block;width:100%;text-align:left;
+  padding:10px 12px;border-radius:10px;margin-bottom:6px;
+  border:1.5px solid var(--line);background:var(--surface);
+  cursor:pointer;transition:all .15s;
+}
+.rf-opt:hover{border-color:var(--accent-line);background:var(--accent-soft)}
+.rf-opt b{display:block;font-size:12.8px;color:var(--ink)}
+.rf-opt span{display:block;font-size:11.3px;color:var(--ink3);margin-top:2px}
+.rf-prog{margin-top:10px}
+.rf-bar{height:7px;background:var(--line2);border-radius:4px;overflow:hidden}
+.rf-bar i{display:block;height:100%;background:var(--accent);border-radius:4px;
+  transition:width .3s}
+.rf-cur{font-size:11.5px;color:var(--ink3);margin-top:6px}
+.rf-steps{margin-top:10px;font-size:11.8px}
+.rf-steps div{padding:3px 0;color:var(--ink2)}
+.rf-cross{margin-top:10px;font-size:11.8px;color:var(--ink2);
+  border-top:1px solid var(--line2);padding-top:8px}
+
+.toast{
+  position:fixed;left:50%;bottom:110px;transform:translateX(-50%);
+  background:var(--ink);color:#fff;padding:9px 18px;border-radius:10px;
+  font-size:12.5px;opacity:0;pointer-events:none;transition:opacity .2s;
+  z-index:50;
+}
+.toast.show{opacity:.92}
+
+/* ════════════════ 动画 ════════════════ */
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.fade-in{animation:fadeUp .25s ease}
+
+/* ════════════════ 移动端 ════════════════ */
+@media (max-width:900px){
+  .rail{position:fixed;right:-280px;top:0;bottom:0;z-index:30;width:264px}
+  .rail.open{right:0;box-shadow:var(--shadow-lift)}
+  .railTab{display:none}
+  .side{transform:translateX(-100%)}
+  .side.open{transform:none}
+  .side-btn{display:flex}
+  .side-mask.show{display:block}
+  .msg,.hero{max-width:100%}
+}
+
+/* ════════════════ app.js 生成的消息结构 ════════════════
+   app.js 零改动：它生成的 class 全部保留，样式按新风格给。 */
+
+/* 消息容器：居中窄栏卡片（与向导一致） */
+.turn{
+  max-width:min(640px,calc(100% - 32px));margin:0 auto 14px;
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:14px;padding:18px 22px;
+  font-size:13.6px;line-height:1.7;
+  box-shadow:var(--shadow);animation:fadeUp .25s ease;
+  overflow-wrap:break-word;
+}
+
+/* 正文段落（renderReply 的主输出） */
+.say{margin:7px 0;font-size:13.4px;line-height:1.75;color:var(--ink)}
+.say b{color:var(--accent)}
+
+/* 数字列表 */
+.numlist{margin:8px 0;list-style:none}
+.numlist li{
+  display:flex;gap:10px;padding:5px 0;
+  font-size:13.2px;line-height:1.65;color:var(--ink2);
+  border-bottom:1px dashed var(--line2);
+}
+.numlist li:last-child{border-bottom:none}
+.numlist .n{
+  flex:none;width:22px;height:22px;border-radius:50%;
+  background:var(--accent-soft);color:var(--accent);
+  font-size:11.5px;font-weight:700;
+  display:flex;align-items:center;justify-content:center;
+  margin-top:2px;
+}
+
+/* 专业要求引用块 */
+.majorq{
+  margin-top:12px;padding:10px 14px;border-radius:10px;
+  background:var(--accent-soft);border:1px solid var(--accent-line);
+  font-size:12.6px;color:var(--ink2);
+}
+.majorq b{color:var(--accent);display:block;margin-bottom:4px;font-size:12.3px}
+
+/* markdown 标题/分隔/引用 */
+.md-h{font-weight:600;color:var(--ink);margin:14px 0 8px}
+.md-h1{font-size:17px}
+.md-h2{font-size:15.5px;padding-bottom:6px;border-bottom:2px solid var(--accent-line)}
+.md-h3{font-size:14px;color:var(--accent)}
+.md-h4{font-size:13.2px;color:var(--ink2)}
+.md-hr{height:1px;background:var(--line);margin:12px 0}
+.md-quote{
+  margin:10px 0;padding:9px 14px;border-radius:10px;
+  background:var(--line2);border-left:3px solid var(--accent);
+  font-size:12.4px;color:var(--ink3);
+}
+
+/* 表格（装机单/参数卡/分析结果） */
+.md-table,table.mdt{
+  width:100%;border-collapse:separate;border-spacing:0;
+  font-size:12.6px;margin:10px 0;
+  border:1px solid var(--line);border-radius:12px;overflow:hidden;
+}
+.md-table th,table.mdt th{
+  background:var(--accent-soft);color:var(--accent);
+  padding:8px 12px;text-align:left;font-weight:600;white-space:nowrap;
+}
+.md-table td,table.mdt td{
+  border-top:1px solid var(--line);
+  padding:8px 12px;color:var(--ink2);vertical-align:top;
+}
+.md-table tr:hover td,table.mdt tr:hover td{background:var(--accent-soft)}
+.md-table td:first-child,table.mdt td:first-child{font-weight:500;color:var(--ink);white-space:nowrap}
+.md-table td:last-child,table.mdt td:last-child{text-align:right;font-weight:600;color:var(--price);white-space:nowrap}
+
+/* 键值表 */
+.kv{
+  display:flex;justify-content:space-between;gap:10px;
+  padding:7px 0;border-bottom:1px dashed var(--line2);font-size:12.8px;
+}
+.kv:last-child{border-bottom:none}
+.kv span:first-child{color:var(--ink3)}
+.kv span:last-child{font-weight:600;color:var(--ink)}
+
+/* 审计校验行 */
+.chk{display:flex;align-items:flex-start;gap:8px;padding:4px 0;
+  font-size:11.8px;color:var(--ink2)}
+.chk i{
+  flex:none;width:16px;height:16px;border-radius:50%;font-style:normal;
+  display:flex;align-items:center;justify-content:center;font-size:10px;
+}
+.chk.ok i{background:#e0f5e9;color:#12a150}
+.chk.no i{background:#fde0e0;color:#e04444}
+
+/* 警告条 */
+.banner{
+  background:var(--warn-bg);border:1px solid var(--amber-line);
+  border-radius:12px;padding:12px 16px;font-size:13px;color:var(--warn);
+}
+.banner b{display:block;margin-bottom:4px}
+
+/* chip 盒（clarify 的选项） */
+.chipbox{margin-top:14px}
+.chipbox .cap{font-size:11px;color:var(--ink3);margin-bottom:7px}
+.chipbox button{
+  padding:6px 13px;border-radius:999px;margin:0 5px 6px 0;
+  border:1.5px solid var(--accent-line);background:var(--accent-soft);
+  font-size:12.3px;color:var(--accent);cursor:pointer;transition:all .12s;
+}
+.chipbox button:hover{background:var(--accent);color:#fff}
+
+/* 确认折叠 */
+.conf{margin-top:12px;border:1px solid var(--line);border-radius:10px;
+  padding:8px 12px;font-size:11.8px;color:var(--ink3)}
+.conf summary{cursor:pointer;font-weight:600;color:var(--ink2)}
+
+/* 数据概览的分布柱/区间 */
+.ov{margin-bottom:14px}
+.ov h3{font-size:12.5px;color:var(--ink);margin-bottom:2px}
+.ov h3 span{font-size:10.5px;color:var(--ink3);font-weight:400;margin-left:6px}
+.cap{font-size:10.5px;color:var(--ink3);margin-bottom:8px}
+.bk{
+  display:block;width:100%;text-align:left;
+  border:1px solid var(--line);background:var(--surface);
+  border-radius:10px;padding:8px 10px;margin-bottom:6px;cursor:pointer;
+  transition:border-color .12s;
+}
+.bk:hover{border-color:var(--accent-line)}
+.bk .r1{display:flex;justify-content:space-between;font-size:12px;color:var(--ink);
+  margin-bottom:5px}
+.bk .r1 em{font-style:normal;color:var(--ink3)}
+.bk .tr{display:block;height:6px;background:var(--line2);border-radius:3px;overflow:hidden}
+.bk .tr .rv{display:block;height:100%;background:var(--accent);border-radius:3px}
+.rng-row{padding:6px 0;border-bottom:1px dashed var(--line2);font-size:12px}
+.rng-row .r1{display:flex;justify-content:space-between;color:var(--ink);margin-bottom:4px}
+.rng-row .r1 em{font-style:normal;color:var(--ink3)}
+.rng{height:6px;background:var(--line2);border-radius:3px;position:relative}
+.rng i{position:absolute;height:100%;border-radius:3px;background:var(--accent)}
+.rng i.parts{background:var(--teal)}
+.rng-note{font-size:10.5px;color:var(--ink3);margin-top:6px}
+
+/* 数据概览卡片 */
+.nowbox{font-size:12.3px;color:var(--ink2)}
+.rg{margin-bottom:10px;border:1px solid var(--line);border-radius:12px;
+  overflow:hidden;background:var(--surface)}
+.rg summary{
+  padding:9px 12px;font-size:12.3px;font-weight:600;color:var(--ink);
+  cursor:pointer;list-style:none;display:flex;justify-content:space-between;
+}
+.rg summary::-webkit-details-marker{display:none}
+.rg summary::after{content:"＋";color:var(--ink3)}
+.rg[open] summary::after{content:"−"}
+.rg-body{padding:2px 12px 10px;font-size:11.8px;color:var(--ink2);line-height:1.8}
+.rail-global summary{color:var(--ink2)}
+.conf li,.li{padding:3px 0;font-size:11.6px;color:var(--ink2)}
+
+.offline{
+  padding:9px 14px;border-radius:10px;margin-bottom:8px;
+  background:var(--warn-bg);border:1px solid var(--amber-line);
+  font-size:12.2px;color:var(--warn);
+}
+
+.fadein{animation:fadeUp .25s ease}
+
+.pool-pill{
+  padding:3px 10px;border-radius:999px;
+  background:var(--line2);font-size:11px;color:var(--ink2);
+}
+
+/* ════════════════ rail 收起/展开（2026-11-27 补）════════════════
+   app.js 的 setRail 挂 body.rail-mini + app.mini，
+   我重构 CSS 时漏了这两个状态的样式 → 点收起没反应 */
+body.rail-mini .rail{width:0;opacity:0;border-left:none;pointer-events:none}
+body.rail-mini .chat{margin-right:0}
+.app{transition:margin .2s}
+body.rail-mini .railTab{right:0}
+
+/* 左侧会话列表卡片化（原来是纯文字） */
+.sess-item{
+  display:flex;align-items:center;gap:6px;
+  padding:9px 11px;margin-bottom:4px;
+  border-radius:10px;cursor:pointer;
+  font-size:12.6px;color:var(--ink2);
+  border:1px solid transparent;
+  transition:all .12s;
+  position:relative;
+}
+.sess-item:hover{background:var(--accent-soft);border-color:var(--accent-line)}
+.sess-item.active{
+  background:var(--accent-soft);border-color:var(--accent-line);
+  color:var(--accent);font-weight:600;
+}
+.sess-item .sess-t{
+  flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.sess-item .sess-x{
+  flex:none;border:none;background:none;
+  font-size:11px;color:var(--ink3);cursor:pointer;
+  opacity:0;padding:2px 4px;border-radius:6px;
+  transition:opacity .12s;
+}
+.sess-item:hover .sess-x{opacity:1}
+.sess-item .sess-x:hover{background:var(--surface);color:var(--bad)}
+
+.pool-pill{
+  padding:3px 10px;border-radius:999px;
+  background:var(--line2);font-size:11px;color:var(--ink2);
+  font-weight:500;
+}
+
+/* ════════════════ 表格包裹层 + 视觉强化（2026-11-27）════════════════ */
+.md-table-wrap{
+  margin:12px 0;border-radius:12px;
+  /* 🔴 2026-11-27：原来是 overflow:hidden —— 手机上宽表格右半边直接被裁掉，
+     用户看不到「参考价」那列。改成横向可滚。 */
+  overflow-x:auto;overflow-y:hidden;
+  -webkit-overflow-scrolling:touch;
+  border:1px solid var(--line);
+  box-shadow:var(--shadow);
+  background:var(--surface);
+}
+.md-table-wrap .md-table{margin:0;border:none;border-radius:0;box-shadow:none}
+.md-table th,table.mdt th{
+  background:linear-gradient(180deg,var(--accent-soft),#f5f7ff);
+  padding:9px 12px;
+}
+/* 表头行不 hover */
+.md-table tr:first-child:hover td{background:none}
+/* 合计行加粗突出 */
+.md-table tr:last-child td{font-weight:700;color:var(--ink);
+  background:var(--accent-soft);border-top:2px solid var(--accent-line)}
+
+/* 每轮回答后的向导入口条（2026-11-27）*/
+.wizard-strip{
+  max-width:min(var(--col),calc(100% - 32px));margin:0 auto 14px;
+  text-align:right;font-size:11.8px;color:var(--ink3);
+  padding-right:6px;
+}
+.wizard-strip a{
+  color:var(--accent);text-decoration:none;font-weight:600;
+  padding:5px 12px;border-radius:999px;
+  border:1.5px solid var(--accent-line);background:var(--accent-soft);
+  display:inline-block;transition:all .12s;
+}
+.wizard-strip a:hover{background:var(--accent);color:#fff}
+
+/* ════════════════ 推荐卡片结构（2026-11-27 补）════════════════
+   app.js 生成的 .ubb/.bd/.sec/.head/.cnt/.cmp/.det —— 新 CSS 之前全没样式 */
+
+/* 用户消息气泡 */
+.ubb{
+  background:var(--accent);color:#fff;
+  padding:10px 16px;border-radius:14px 14px 4px 14px;
+  display:inline-block;margin-left:auto;
+  font-size:13.6px;line-height:1.6;white-space:pre-wrap;
+  max-width:85%;
+}
+.turn:has(.ubb){background:none;border:none;box-shadow:none;padding:0;text-align:right}
+
+/* 推荐卡内的分区标题（「读到的条件」「校验」「数据」） */
+.sec{
+  font-size:11.5px;font-weight:700;color:var(--accent);
+  letter-spacing:.06em;
+  margin:16px 0 6px;padding-bottom:5px;
+  border-bottom:1px solid var(--line2);
+  display:flex;align-items:center;gap:6px;
+}
+.sec:first-child{margin-top:0}
+
+/* 卡片头部（机型名 + 价格） */
+.head{
+  padding:12px 16px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;
+  background:linear-gradient(180deg,var(--accent-soft),var(--surface));
+}
+.head b{font-size:15px;color:var(--ink)}
+.cnt{font-size:11px;color:var(--ink3)}
+
+/* 对比表 */
+.cmp{width:100%;border-collapse:separate;border-spacing:0;
+  font-size:12.4px;margin:8px 0;
+  border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.cmp th{background:var(--accent-soft);color:var(--accent);
+  padding:8px 10px;text-align:left;font-weight:600}
+.cmp td{border-top:1px solid var(--line);padding:7px 10px;color:var(--ink2)}
+.cmp tr:hover td{background:var(--accent-soft)}
+
+/* 详细说明折叠 */
+.det{margin-top:10px;border:1px solid var(--line);border-radius:10px;
+  padding:8px 12px;font-size:12px;color:var(--ink3)}
+.det summary{cursor:pointer;font-weight:600;color:var(--ink2)}
+
+
+/* ══════════════════════════════════════════════════════════════════
+   响应式（2026-11-27 重写）
+   ──────────────────────────────────────────────────────────────────
+   原来只有一个 max-width:900 的断点，而且有两个真 bug：
+     ① 左侧栏是 position:fixed，主区没让位 → 窗口 <1440 时首屏卡片
+        钻到侧栏底下（1280 压 24px，1080 压 124px）
+     ② 抽屉类名对不上：JS 加的是 body.side-open，CSS 找的是 .side.open
+        → 手机上点 ☰ 没反应
+   这一节放在文件最后，靠「后出现」覆盖上面同名规则，不改动原有样式块。
+   ══════════════════════════════════════════════════════════════════ */
+
+/* 桌面：数据概览展开时不显示右侧把手（展开着还挂个把手是多余的，
+   而且会压在栏内容上）。把手只在收起时出现。 */
+@media (min-width:901px){
+  body:not(.rail-mini) .railTab{display:none}
+}
+
+/* ── 1. 中等宽度：先收窄两侧留白，别让 640 挤掉内容 ── */
+@media (max-width:1200px){
+  .stream{padding:22px 16px 10px}
+  .dock{padding-left:16px;padding-right:16px}
+}
+
+/* ── 2. 手机 / 窄屏 ── */
+@media (max-width:900px){
+
+  /* 主区不再给侧栏留位（侧栏变成抽屉） */
+  .app{margin-left:0}
+
+  /* 左抽屉：认 body.side-open（JS 实际加的就是这个）
+     宽度给到 78vw —— 212px 在手机上点着太挤，会话名只露几个字 */
+  .side{transform:translateX(-100%);box-shadow:none;width:min(78vw,300px)}
+  body.side-open .side{transform:none;box-shadow:var(--shadow-lift)}
+  body.side-open .side-mask{display:block}
+
+  /* 右抽屉（数据概览）：默认收起，点右侧把手滑出。
+     注意这里**不用 transform** —— 把手 .railTab 在 .rail 内部，
+     祖先一旦有 transform，position:fixed 就相对祖先定位，把手会跟着一起滑走。 */
+  .rail{
+    position:fixed;top:0;bottom:0;right:-320px;
+    width:min(86vw,320px);z-index:33;opacity:1;pointer-events:auto;
+    transition:right .25s ease;border-left:1px solid var(--line);
+  }
+  body:not(.rail-mini) .rail{right:0;box-shadow:var(--shadow-lift)}
+  /* 覆盖桌面那条 body.rail-mini .rail{width:0}（否则抽屉宽度被清零） */
+  body.rail-mini .rail{width:min(86vw,320px);opacity:1;pointer-events:auto;border-left:1px solid var(--line)}
+  /* 手机上竖排四个字会压到卡片上（卡片只留 15px 内边距），
+     改成贴边的圆形图标键：只占 22px，压在卡片 padding 里，不遮正文 */
+  .railTab{
+    display:block;position:fixed;right:0;top:50%;z-index:34;
+    transform:translateY(-50%);
+    width:26px;height:44px;padding:0;
+    border-radius:9px 0 0 9px;font-size:0;
+    background:var(--surface);border:1px solid var(--line);border-right:none;
+    box-shadow:var(--shadow);opacity:.94;
+  }
+  .railTab::after{
+    content:"📊";font-size:14px;line-height:1;
+    writing-mode:horizontal-tb;display:block;text-align:center;
+  }
+  body:not(.rail-mini) .railTab{display:none}
+
+  /* 顶栏：给左上角 ☰ 让位 */
+  .topbar{height:42px;padding:0 12px 0 54px}
+  .topbar-right .rf{padding:4px 9px;font-size:11.5px}
+
+  /* 首屏卡片：收紧内边距，别在 390 宽上只剩两行字 */
+  .stream{padding:14px 12px 8px}
+  .hero{padding:20px 18px 18px;border-radius:12px;margin-bottom:14px}
+  .hero h1{font-size:20px;line-height:1.38}
+  .hero .lede{font-size:13px;margin-bottom:14px}
+
+  /* 消息卡片 */
+  .turn{padding:14px 15px;border-radius:12px;font-size:13.4px}
+  .msg.user .bubble{max-width:88%}
+
+  /* 输入区：贴底 + 安全区，textarea 16px 防 iOS 聚焦缩放 */
+  .dock{padding:8px 12px calc(10px + env(safe-area-inset-bottom))}
+  /* 窄屏下 hero / 消息 / 输入区统一撑满（各自父级已有 12px 内边距），
+     否则 768 这种宽度会出现「卡片 744、输入框 640」的错位 */
+  .dock-inner{max-width:100%}
+  .field{padding:8px 10px;border-radius:12px;gap:8px}
+  .field textarea{font-size:16px;line-height:1.45}
+  .field button{padding:8px 16px;font-size:13px}
+  .hint{font-size:10.5px}
+  .hint #hintRight{display:none}          /* 手机上放不下，藏掉右侧说明 */
+
+  /* chips 横向滚动，别换行堆成三行把输入框顶下去 */
+  .chips{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;
+         padding-bottom:2px;margin-bottom:7px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chips button{flex:none}
+
+  /* 对比表（.cmp）首列是字段名，窄屏会被挤成一字一行（「到/手/价」）。
+     锁住首列不换行，整表降字号腾空间。 */
+  .cmp{font-size:11.5px}
+  .cmp th,.cmp td{padding:6px 7px}
+  .cmp tr>*:first-child{white-space:nowrap;color:var(--ink3);font-weight:500}
+
+  /* 宽表格横向滚，别把列压成竖排。
+     右侧加一条内阴影 —— 不然表格被硬切一刀，用户以为列丢了。 */
+  .md-table-wrap .md-table, .md-table-wrap table.mdt{min-width:470px}
+  /* ⚠️ 试过给 .md-table-wrap 加 inset 阴影提示「右边还有内容」——
+     被表格自己的背景盖住了，不生效。要做只能上遮罩元素，先不做。 */
+  .md-table-wrap{-webkit-overflow-scrolling:touch}
+  .md-table th,.md-table td{padding:7px 8px;font-size:12px}
+
+  /* 移动端 Safari 的 100% 高度会被地址栏吃掉，用 dvh 兜底 */
+  @supports (height:100dvh){
+    body{height:100dvh}
+  }
+}
+
+/* ── 3. 超窄（iPhone SE / 小屏安卓） ── */
+@media (max-width:420px){
+  .hero h1{font-size:18px}
+  .hero{padding:16px 14px 14px}
+  .turn{padding:12px 13px}
+  .eyebrow{font-size:11px}
+  .wizard-entry{padding:11px 12px;gap:10px}
+  .we-desc{font-size:11.5px}
+  .msg.user .bubble{max-width:92%}
+}

@@ -4019,6 +4019,20 @@ _WANT_ALL_LINK = re.compile(
     r"|带链接|要有链接|加链接|附链接"
     r"|想能点击|要能点|点了能跳|可以点")
 
+# 🔴 2026-11-30：**分页承接语**（用户实测 23:58）。
+#
+#    23:57:48  「链接都列出来」→ 列了前 15 台（共 103 台）
+#    23:58:02  「继续」       → 「你要笔记本还是台式机？」✗
+#    23:58:17  「再列举15台」   → 「预算大概多少？」✗
+#
+#    用户看完前 15 台想继续，系统当成新需求追问。
+_PAGE_PAT = re.compile(
+    r"^\s*(继续|接着|还有呢?|后面的?|下一页|再列|再来|往下)\s*[。！!.~～]?\s*$"
+    r"|再(列举|列|来|给).{0,4}\d+\s*台"
+    r"|(继续|接着).{0,4}(列|看|说)"
+    r"|还有.{0,4}(多少|几台|哪些)")
+
+
 
 def _family_variants(text, min_n=2, max_n=6):
     """用户点名的型号系列，在池子里有哪几台不同版本。
@@ -7403,8 +7417,11 @@ def _try_parts_query(text):
     #   「显卡怎么样」    → 不该查（没有要清单的语气）
     _PART_WORD = re.compile(
         r"内存条|内存|固态|硬盘|显卡|CPU|cpu|处理器|主板|电源|机箱|散热|水冷")
+    # 2026-11-30：补「列举/列一下/都列/给我看」——
+    #   实测「库里内存条都列举出来我看看」没被拦（_ask_list 只认「列出」）
     _ask_list = re.compile(
-        r"都有(什么|哪些|啥)|有哪些|列(出|一下)|清单|所有|全部|型号和链接")
+        r"都有(什么|哪些|啥)|有哪些|列(出|举|一下|一列)|列举|清单|"
+        r"所有|全部|型号和链接|都列|给(我)?(看|列)|\u53d1\u51fa\u6765")
 
     _is_list_q = bool(_PART_WORD.search(t) and _ask_list.search(t))
     if not _is_list_q and not re.search(r"台式|装机|组装|主机|配件|DIY", t):
@@ -7446,7 +7463,69 @@ def _try_parts_query(text):
             % (_scope_p, _label_cn, len(_with_url), "\n".join(_rows)))
 
 
+# 🔴 2026-11-30：**列表分页**（用户实测 23:58）。
+#
+#    列表只给前 15 台，用户说「继续」时没有机制接着往下。
+#    这个函数按 (kind, offset) 取第 N 页。
+def _list_page(kind, offset=0, page=15):
+    """取某类清单的第 offset..offset+page 条。返回 (markdown, 总数) 或 (None, 0)。
+
+    kind:
+      'brand:联想'   → 该品牌的机型
+      'parts:gpu'    → 配件库某类
+      'field:显卡'   → 机型池按字段
+    """
+    try:
+        if kind.startswith("brand:"):
+            _b = kind.split(":", 1)[1]
+            _pool = _pool_offers_for_lookup(None)
+            # 只算有链接的——和第一轮「94 台」对得上
+            _hit = [o for o in _pool
+                    if _b.lower() in (o.get("brand") or "").lower()
+                    and o.get("url")]
+            _all = len(_hit)
+            _items = _hit[offset:offset + page]
+            _rows = ["| 机型 | 品牌 | 到手价 | 配置 |", "|---|---|---|---|"]
+            for o in _items:
+                _nm = o.get("name") or ""
+                _u = o.get("url") or ""
+                _cell = ("[%s](%s)" % (_nm, _u)) if _u else _nm
+                _pr = o.get("price")
+                _rows.append("| %s | %s | %s | %s |"
+                             % (_cell, (o.get("brand") or "—"),
+                                ("¥" + _money(_pr)) if _pr else "—",
+                                (o.get("spec") or "")[:36].replace("|", "/") or "—"))
+            return ("\n".join(_rows), _all)
+
+        if kind.startswith("parts:"):
+            _k = kind.split(":", 1)[1]
+            _data = _parts_data()
+            _node = _data.get(_k) or {}
+            _items = [x for x in (_node.get("items") or []) if x.get("url")]
+            _all = len(_items)
+            _show = _items[offset:offset + page]
+            _rows = ["| 型号 | 参考价 |", "|---|---|"]
+            for x in _show:
+                _pr = x.get("price")
+                _rows.append("| [%s](%s) | %s |"
+                             % ((x.get("name") or "").replace("|", "/"),
+                                x.get("url"),
+                                ("¥" + _money(_pr)) if _pr else "—"))
+            return ("\n".join(_rows), _all)
+    except Exception:
+        pass
+    return (None, 0)
+
+
+# 🔴 2026-11-30：`_try_db_query` 返回的是字符串，装不下上下文。
+# 用一个模块级变量回传「这一轮列表查询的分页信息」。
+# ⚠️ 约定：只由 `_try_db_query` 写，`run()` 读完立即用，不要跨轮依赖。
+_DB_LAST_CTX = {}
+
+
 def _try_db_query(text):
+    global _DB_LAST_CTX
+    _DB_LAST_CTX = {}
     """识别「查库」并直接回答。返回 reply 字符串，或 None 表示不处理。
 
     🔴 判据顺序：**具体 → 泛化**（踩过坑）。
@@ -7626,6 +7705,11 @@ def _try_db_query(text):
             _scope2 = ("%s里" % _cat_nm2) if _cat_nm2 else "库里"
             _more2 = ("（共 %d 台，先列前 %d 台）" % (len(_picked), len(_show))
                       if len(_picked) > len(_show) else "")
+            # 2026-11-30：记分页上下文，「继续」时接着列
+            _lk = ("brand:" + _brand2) if _brand2 else (
+                "parts:%s" % _PARTS_KIND.get(_cat_nm2 or "", ""))
+            _DB_LAST_CTX["_listKind"] = _lk
+            _DB_LAST_CTX["_listOffset"] = len(_show)
             return ("%s有链接的机型 %d 台%s：\n\n%s"
                     % (_scope2, len(_picked), _more2, "\n".join(_rows2)))
         _scope2 = ("%s里" % _cat_nm2) if _cat_nm2 else "库里"
@@ -7685,6 +7769,10 @@ def _try_db_query(text):
                       if len(_hit3) > len(_show3) else "")
             _scope3 = ("%s的%s" % (_cat_nm3, _DB_BRAND_LIST)
                        if _cat_nm3 else _DB_BRAND_LIST)
+            # 2026-11-30：记下分页上下文，让「继续」能接着列
+            _nk = dict(_kn)
+            _nk["_listKind"] = "brand:" + _DB_BRAND_LIST
+            _nk["_listOffset"] = len(_show3)
             return ("库里%s机型 %d 台%s：\n%s"
                     % (_scope3, len(_hit3), _more3, "\n".join(_rows3)))
         return "库里没有%s的机型。" % _DB_BRAND_LIST
@@ -7736,6 +7824,9 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
                 _fk = _DB_FIELD.search(user_text or "")
                 if _fk:
                     _db_ctx["_dbField"] = _fk.group(0)
+                # 2026-11-30：合并分页上下文（让「继续」能接着列）
+                if _DB_LAST_CTX:
+                    _db_ctx.update(_DB_LAST_CTX)
             except Exception:
                 pass
             return {"stage": "analyze", "slots": dict(_db_ctx),
@@ -7871,6 +7962,35 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
                             "focus": None, "focusName": None}
     except Exception:
         pass
+
+    # 🔴 2026-11-30：**分页承接**（用户实测 23:58）。
+    #
+    #    23:57:48  「链接都列出来」→ 列了前 15 台（共 103 台）
+    #    23:58:02  「继续」       → 「你要笔记本还是台式机？」✗
+    #    23:58:17  「再列举15台」   → 「预算大概多少？」✗
+    #
+    #    用户看完前 15 台想继续，系统当成新需求追问。
+    try:
+        _kn_pg = known or {}
+        if _PAGE_PAT.search(user_text or "") and _kn_pg.get("_listKind"):
+            _lk = _kn_pg["_listKind"]
+            _off = int(_kn_pg.get("_listOffset") or 15)
+            _md, _total = _list_page(_lk, _off, 15)
+            if _md:
+                _nk = dict(_kn_pg)
+                _nk["_listOffset"] = _off + 15
+                _head = ("接着往下（第 %d–%d 台，共 %d 台）："
+                         % (_off + 1, min(_off + 15, _total), _total))
+                _tail = ("\n还有 %d 台。" % (_total - _off - 15)
+                         if _total - _off - 15 > 0 else "\n这是最后一批了。")
+                return {"stage": "analyze", "slots": dict(_nk),
+                        "reply": _head + "\n\n" + _md + _tail,
+                        "known": dict(_nk),
+                        "questions": [], "warnings": [],
+                        "focus": None, "focusName": None}
+    except Exception:
+        pass
+
 
     out = _run(user_text, known=known, asked=asked, last_stage=last_stage,
                seen=seen, focus=focus, verbose=verbose)

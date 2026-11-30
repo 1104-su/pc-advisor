@@ -548,8 +548,31 @@ class H(BaseHTTPRequestHandler):
             if not text:
                 self._send(400, json.dumps({"error": "empty text"}))
                 return
-            r = agent.run(text, known=known, asked=asked, last_stage=last_stage,
-                          seen=seen, focus=focus)
+            # 🔴 2026-12-01：**双模式切换**
+            #
+            #    WB_MODE=pure  → 纯模型版（模型自己调工具查数据、自己回答）
+            #    WB_MODE=rule  → 原规则版（默认，兼容）
+            #
+            #    纯模型版的分工：
+            #      数据层只管"查"（按品类/预算筛、取参数、统计）
+            #      模型自己判断"要查什么、怎么答、说几句"
+            #      规则一行不参与判断，也不改写模型输出
+            import os as _os
+            if _os.environ.get("WB_MODE") == "pure":
+                try:
+                    import agent_pure as _pure
+                    r = _pure.answer(text, known=known, asked=asked,
+                                     last_stage=last_stage, seen=seen,
+                                     focus=focus)
+                except Exception as _e:
+                    print("[server] pure mode failed: %r" % _e, flush=True)
+                    r = agent.run(text, known=known, asked=asked,
+                                  last_stage=last_stage,
+                                  seen=seen, focus=focus)
+            else:
+                r = agent.run(text, known=known, asked=asked,
+                              last_stage=last_stage,
+                              seen=seen, focus=focus)
 
             # 记录这一轮发生了什么，重点标出可疑项
             issues = []
