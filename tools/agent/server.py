@@ -147,7 +147,19 @@ def slim_result(r):
     if r.get("stage") in ("followup", "fit", "compare", "exhausted") and r.get("reply"):
         rows = []
         if r.get("focusName"):
-            rows.append({"k": "机型", "v": r["focusName"]})
+            # _LINKIFY_ROWS
+            # 🔴 2026-11-30：**「机型」行也要带链接**（用户反馈）。
+            #
+            #    接口返回的 rows 里「机型」是纯名字：
+            #      机型: 天选6 Pro 锐龙版      ← 点不了
+            #    headline 有链接（run() 出口加的），但 rows 是这里构的。
+            #
+            #    统一走 agent._linkify_models，和 headline / reply 用同一套规则。
+            try:
+                _fn = agent._linkify_models(r["focusName"])
+            except Exception:
+                _fn = r["focusName"]
+            rows.append({"k": "机型", "v": _fn})
         if r.get("dataAsOf"):
             rows.append({"k": "数据快照", "v": str(r["dataAsOf"])})
         out["answer"] = {"headline": r["reply"], "rows": rows, "gaps": [],

@@ -1794,7 +1794,9 @@ def missing_required(slots):
     miss = []
     if not slots.get("cat"):
         miss.append("品类")
-    if not slots.get("budget") and not slots.get("_cheapest"):
+    # 2026-11-30：「不限预算」也是有效的预算表态 —— 不该追问
+    if (not slots.get("budget") and not slots.get("_cheapest")
+            and not slots.get("_noLimit")):
         miss.append("预算")
     if not slots.get("purpose"):
         miss.append("用途")

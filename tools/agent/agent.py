@@ -4946,6 +4946,19 @@ def chat(messages, fmt=None, num_predict=200, temperature=0):
         return json.loads(r.read().decode("utf-8")).get("message", {}).get("content", "")
 
 
+# 🔴 2026-11-30：**「不限预算」是有效信息，不是缺失**（用户实测）。
+#
+#    「不限预算，就要所有显卡链接」→ 被当成缺预算追问
+#    「预算不设上限」             → 同上
+#
+#    用户明确说了"没有上限约束"，这是告诉我"别问预算"。
+#    只有「越便宜越好」被识别成 _cheapest，其他说法都漏了。
+_NO_LIMIT_PAT = re.compile(
+    r"不限预算|预算不限|没有预算限制|预算不设上限|不设上限|"
+    r"随便什么价|多少钱都行|不差钱|预算无所谓|不用管预算|"
+    r"不考虑预算|上不封顶")
+
+
 def extract_slots(user_text):
     out = chat([{"role": "system", "content": SLOT_SYS},
                 {"role": "user", "content": user_text}],
@@ -4967,6 +4980,10 @@ def extract_slots(user_text):
     s = guard_carry(s, user_text)
     # 2026-11-30：「三四年」这类区间取下限（模型在此完全随机）
     s = guard_years(s, user_text)
+    # 2026-11-30：「不限预算」→ 标记，让 missing_required 不再追问预算
+    if _NO_LIMIT_PAT.search(user_text or "") and not s.get("budget"):
+        s = dict(s) if not isinstance(s, dict) else s
+        s["_noLimit"] = True
     return s, None
 
 
@@ -7005,7 +7022,8 @@ def _slots_brief(slots):
 # ══════════════════════════════════════════════════════════════════════
 
 # 「查库」信号：句子里有「库里」或明确的查数据动作
-_DB_SCOPE = re.compile(r"库里|数据库中|数据里")
+# 2026-11-30：补「库内」—— 用户实测说的是「我要库内所有显卡的链接」
+_DB_SCOPE = re.compile(r"库里|库内|数据库中|数据库里|数据里")
 _DB_ASK = re.compile(
     r"有哪些|有什么|都有啥|都有什么|包括哪些|包含哪些|"
     r"记了哪些|存了哪些|有哪些字段|哪些参数|"
@@ -7189,6 +7207,54 @@ def _try_db_query(text):
             return ("有，库里 %d 台带 %s，最便宜的 ¥%s 起。"
                     "要我给你列几台吗？" % (len(hit), key, _money(lo)))
         return "库里没有带 %s 的机型。" % key
+
+    # ②b 🔴 2026-11-30：**查库要链接**（用户实测）。
+    #
+    #    「我要库内所有显卡的链接」→ 原来 None（走推荐流程追问品类）
+    #    「库里所有机型的链接」    → 同上
+    #
+    #    用户要的是「有哪些机型 + 链接」，池子里 204/228 台有 url。
+    _DB_WANT_LINKS = re.compile(r"链接|网址|url|URL|地址")
+    if _DB_WANT_LINKS.search(t):
+        try:
+            _pool2 = _pool_offers_for_lookup(None)
+        except Exception:
+            _pool2 = []
+        _cats2, _cat_nm2 = _db_cat_of(t)
+        _picked = []
+        for _o2 in _pool2:
+            if not _o2.get("url"):
+                continue
+            if _cats2 and _o2.get("cat") not in _cats2:
+                continue
+            # 规格过滤（RTX5060 / 32G 这类）
+            if _spec_kw:
+                _k2 = re.sub(r"\s+", "", _spec_kw.group(1)).upper()
+                _gp2 = _o2.get("gpu")
+                _gp2 = (_gp2.get("model") if isinstance(_gp2, dict) else _gp2) or ""
+                _ck2 = _o2.get("chip")
+                _ck2 = _ck2 if isinstance(_ck2, str) else ""
+                _blob2 = ((_o2.get("name") or "") + (_o2.get("spec") or "")
+                          + _gp2 + _ck2).upper()
+                if _k2 not in re.sub(r"\s+", "", _blob2):
+                    continue
+            _picked.append(_o2)
+        if _picked:
+            _show = _picked[:15]
+            _rows2 = []
+            for _o3 in _show:
+                _pr3 = _o3.get("price")
+                _rows2.append("- [%s](%s) %s"
+                              % (_o3.get("name") or "",
+                                 _o3.get("url") or "",
+                                 ("¥" + _money(_pr3)) if _pr3 else ""))
+            _scope2 = ("%s里" % _cat_nm2) if _cat_nm2 else "库里"
+            _more2 = ("（共 %d 台，先列前 %d 台）" % (len(_picked), len(_show))
+                      if len(_picked) > len(_show) else "")
+            return ("%s有链接的机型 %d 台%s：\n%s"
+                    % (_scope2, len(_picked), _more2, "\n".join(_rows2)))
+        _scope2 = ("%s里" % _cat_nm2) if _cat_nm2 else "库里"
+        return "%s没有符合条件且有链接的机型。" % _scope2
 
     # ③ 字段分布
     # ⚠️ 统计量（平均/总数/最便宜）让给 analyze —— 那里本来就能算。
@@ -7382,6 +7448,33 @@ def run(user_text, known=None, asked=None, last_stage=None, seen=None,
             stage=out.get("stage"))
         if _fixed and _fixed != out.get("reply"):
             out["reply"] = _fixed
+    except Exception:
+        pass
+
+    # _LINKIFY_ALL_WIRED
+    # 🔴 2026-11-30：**所有出口统一加机型链接**（用户反馈）。
+    #
+    #    原问题：只有 recommend 分支有链接。
+    #      「要笔记本，预算7000，打游戏」→ 有链接 ✓
+    #      「天选6 Pro 多少钱」         → 没链接 ✗
+    #      「战66怎么样」               → 没链接 ✗
+    #
+    #    根因：`_linkify_models` 只在 _run 末尾调用，
+    #    而 followup / fit 有 10 个 return 点都在它之前返回。
+    #    （昨天的泄漏检查 _scrub_leak 也是同一类位置问题。）
+    #
+    #    放在 run() 出口：一处覆盖所有 stage。
+    try:
+        if out.get("reply"):
+            out["reply"] = _linkify_models(out["reply"])
+        _ans = out.get("answer")
+        if isinstance(_ans, dict):
+            if _ans.get("headline"):
+                _ans["headline"] = _linkify_models(_ans["headline"])
+            for _row in (_ans.get("rows") or []):
+                if isinstance(_row, dict) and _row.get("k") == "机型":
+                    if isinstance(_row.get("v"), str):
+                        _row["v"] = _linkify_models(_row["v"])
     except Exception:
         pass
 
@@ -8615,6 +8708,36 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
                     "dataAsOf": core.data_as_of(),
                     "outside_products": check_outside_products(reply),
                     "untraceable_numbers": [], "fabricated_words": []}
+    # 🔴 2026-11-30：**有预算+用途时推断品类，不追问**（用户实测 6 连问）。
+    #
+    #    实测：「预算9000元，主要用来打游戏、写代码、训练模型，不要amd」
+    #    → 「是笔记本还是台式？」✗
+    #
+    #    预算和用途都给了，只缺品类 → 追问。但从用途能推断：
+    #      打游戏/剪视频/训练模型 + 有预算 → 笔记本是默认（台式走装机路径）
+    #
+    #    推断 + 说明「我先按笔记本排」，比先问一遍再好 ——
+    #    用户不满意可以说「要台式」，一句话就改回来。
+    _infer_cat_from_purpose = False
+    if (miss == ["品类"]
+            and slots.get("budget")
+            and slots.get("purpose")):
+        _pur = set(slots.get("purpose") or [])
+        _t = user_text or ""
+        # 明确说到台式/主机 → 不推断（那是装机需求，走 build_pc）
+        if re.search(r"台式|主机|整机|装机|组装", _t):
+            pass
+        else:
+            if "gaming" in _pur and (slots.get("budget") or 0) >= 5000:
+                slots = dict(slots)
+                slots["cat"] = "gaming"
+            else:
+                slots = dict(slots)
+                slots["cat"] = "thin"
+            slots["_catInferred"] = True
+            _infer_cat_from_purpose = True
+            miss = []
+
     if miss:
         asked = list(asked or [])
         fresh = [m for m in miss if m not in asked]

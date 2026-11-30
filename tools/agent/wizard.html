@@ -167,6 +167,7 @@ body{background:var(--bg);color:var(--ink);
    · 独显/预算/用途等字段天然进 known 槽位
    ════════════════════════════════════════════════════════════ */
 
+/* _WIZARD_FIXED 2026-11-30 */
 var STEPS = [
   {
     key:"who", q:"这台电脑主要给谁用？",
@@ -202,7 +203,11 @@ var STEPS = [
     opts:[
       {e:"🖥️",n:"台式机",d:"性能强、放固定位置",v:"台式机"},
       {e:"💻",n:"笔记本",d:"能带走、内置电池",v:"笔记本"},
-      {e:"❓",n:"都可以，看推荐",d:"让系统帮我决定",v:null}
+      /* 🔴 2026-11-30：**v 不能是 null**（用户实测）。
+         null 会被 buildSentence 跳过 → 拼出「9000，打游戏」缺品类
+         → 后端追问「是笔记本还是台式？」→ 用户走完 5 步只得到一句反问。
+         改成"不限"，后端能据此给结果。 */
+      {e:"❓",n:"都可以，看推荐",d:"让系统帮我决定",v:"不限"}
     ]
   },
   {
@@ -368,10 +373,14 @@ function render(){
 function buildSentence(){
   var parts = [];
   if (answers.form) parts.push(answers.form);
-  if (answers.budget) parts.push(answers.budget);
+  if (answers.budget) parts.push(answers.budget + "元");
   if (answers.use) parts.push(answers.use);
   if (answers.who && answers.who.indexOf("家人")>=0) parts.push(answers.who);
   if (answers.extra) parts.push(answers.extra);
+  /* 🔴 2026-11-30：**空句子要兜住**（用户实测踩到）。
+     所有选项都跳过时返回 "" → 后端 400 → 页面显示「出错了」。
+     兜底成一句最小可用的需求。 */
+  if (!parts.length) return "推荐一台电脑";
   return parts.join("，");
 }
 
@@ -509,8 +518,15 @@ window.showModel = showModel;
 
 function submit(){
   renderDots();
-  lbl.textContent = "正在为你挑选…";
   var q = buildSentence();
+  /* 🔴 2026-11-30：空句子在前端就拦住，不发请求（发了会 400） */
+  if (!q) {
+    stage.innerHTML = '<div class="card"><div class="loading">' +
+      '至少选一项再提交吧 —— 比如预算，或者用途。</div></div>';
+    lbl.textContent = "";
+    return;
+  }
+  lbl.textContent = "正在为你挑选…";
   stage.innerHTML = '<div class="card"><div class="loading">'+
     '<div class="spinner"></div>正在按「'+esc(q)+'」从库里挑…</div></div>';
 
@@ -541,13 +557,23 @@ function submit(){
     } else {
       var rep = o.reply || "";
       lbl.textContent = "";
+      /* 2026-11-30：clarify 单独处理（用户实测）。
+         原来所有非结构化结果都套「按你的需求，推荐如下」的壳，
+         但 clarify 的 reply 是一句追问 —— 标题和内容对不上。
+         现在明确告诉用户「还差一点信息」。 */
+      var _isClarify = (o.stage === "clarify");
+      var _title = _isClarify ? "还差一点信息" : "按你的需求，推荐如下";
+      var _tip = _isClarify
+        ? '<div style="font-size:12px;color:var(--ink3);margin-bottom:10px">向导没收集到这一项，回上一步补一下，或者换个选项再试。</div>'
+        : '';
       stage.innerHTML = '<div class="card fade-in result">'+
         '<div class="step-eyebrow">RESULT</div>'+
-        '<div class="step-q">按你的需求，推荐如下</div>'+
+        '<div class="step-q">'+_title+'</div>'+
+        _tip+
         '<div style="font-size:12px;color:var(--ink3);margin-bottom:12px">需求：'+esc(q)+'</div>'+
         '<div id="mdOut">'+renderSimpleMd(rep)+'</div>'+
-        '<div class="res-acts"><button class="btn btn-ghost" onclick="location.reload()">↻ 重新选</button></div>'+
-        '</div>';
+        '<div class="res-acts"><button class="btn btn-ghost" onclick="location.reload()">↻ 重新选</button></div>'
+        +'</div>';
     }
   })
   .catch(function(e){
