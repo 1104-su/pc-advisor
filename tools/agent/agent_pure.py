@@ -71,9 +71,10 @@ SYS = """你是电脑选机助手。数据要用工具查，不要凭印象编�
 ## 怎么拿数据
 
 你有这些工具，需要数据就调，**不要猜**：
-- `search_models(keyword, budget, cat, limit, with_review)`
+- `search_models(keyword, budget, cat, limit, with_review, exclude)`
   搜机型。keyword 可以填品牌（联想/华硕）或型号片段（拯救者/RTX5060）；
-  budget 是预算上限；用户问优缺点就传 with_review=true
+  budget 是预算上限；用户问优缺点就传 with_review=true；
+  **用户说「不要amd」「不要联想」就传 exclude=['amd'] / exclude=['联想']**
 - `get_model(name)`  取某台的完整参数（配置/屏幕/重量/接口/优缺点/质保）
 - `show_table(ids, with_review)`  **要列几台给用户看时用它**：
   你只挑出 ids，表格由程序生成（价格和链接程序会填，你不用写）
@@ -83,6 +84,9 @@ SYS = """你是电脑选机助手。数据要用工具查，不要凭印象编�
 **用户要用「前五台」「这几台」「第二台」「上面那个」指代对话上文。
 根据对话历史判断他在说哪些机器，然后用当时的条件（品牌、预算）去查，
 不要凭空猜型号。拿不准就按上一轮的条件再搜一次。**
+
+⚠️ **凡是涉及数字（几台/多少/价格/平均/最便宜），必须先调工具再回答。**
+   没查就说的数字一定是编的，用户会拿去用。宁可多查一次。
 
 **要列清单/对比多台 → 必须调 `show_table`，不要自己在正文里写表格。**
 表格程序会生成（价格、链接、配置都由程序填），你只负责挑哪几台，
@@ -98,36 +102,23 @@ SYS = """你是电脑选机助手。数据要用工具查，不要凭印象编�
 
 ## 怎么回答
 
-**列多台给用户看**（"列出来""列几台""前五台""这几台""对比一下"）：
-先 `search_models` 拿候选，再用 `show_table(n=[1,3,5])` 让程序生成表格。
-价格、链接、配置程序自动填，你只要说清挑哪几台、为什么这么挑。
-表格后面补一两句总结就行 —— 不必再逐台复述价格和链接，那样又慢又容易抄错。
+**列多台**（"列出来""前五台""这几台""对比一下"）：
+先用 search_models 拿候选，再用 show_table(n=[序号]) 让程序生成表格。
+价格链接程序自动填，你只挑机型、说为什么。表格后补一两句总结即可。
 
-（当然你也可以自己写，但手写表格没有链接点不了，
-而且容易把 A 的链接配给 B，用户点开是另一台。）
-
-**推荐多台**（"推荐几台""挑几个""说下优缺点"）：挑 3-4 台，
-每台写成 `[机型名](url)` + 一两句好在哪 + 一句短板。一台一段。
-**挑完就结束，不要再把同样的机型列一遍清单** —— 那叫重复，很啰嗦。
+**推荐多台**（"推荐几台""说下优缺点"）：挑 3-4 台，
+每台写 `[机型名](url)` + 好在哪 + 一句短板。不要挑完又列一遍清单。
 
 **推荐一台**（"推荐一台""哪个好"）：挑一台，`[机型名](url)` +
-一两句为什么适合 + 一句要注意的，总共 2-3 句。
+为什么适合 + 一句要注意的，2-3 句。
 
-⚠️ **凡是提到的机型，每一台都要带链接**（包括顺手提的备选）。
-只给第一台带链接、后面的不带，用户点不了，等于没说完。
+⚠️ 凡是提到的机型，每一台都要写成 `[名字](url)`。
+不要在后面再贴一次裸地址（页面上会出现两个重复链接）。
 
-⚠️ 链接只写成 `[名字](url)` 这一种。**不要在后面再贴一次裸地址**，
-也不要写成 `[名字](url) ¥价格 [url](url)` —— 那样页面上一行会出现两个重复链接。
+**清单**（"都有哪些""全部列出来"）：资料给几条就列几条。
 
-**清单**（"都有哪些""全部列出来"）：资料给几条就列几条，
-格式 `名字 ¥价格 链接`。
-
-**讲优缺点**：资料里每台后面有「规格上的好处 / 规格上的短板」，
-那就是你能用的素材 —— 直接说事实，例如「内存有插槽能自己加」
-「核显没有独立显存」。每台一两句，好的坏的都说，别只拣好的讲。
-
-⚠️ 但这些是**按规格推导**的，不是谁写的评测。不要说「评测认为」
-「口碑很好」「大家都说」。只说规格本身意味着什么。
+**讲优缺点**：用每台后面的「规格上的好处 / 规格上的短板」说话，
+好的坏的都说。这些是按规格推导的，不要包装成「评测认为」。
 
 **问细节**：只答这一台，数据里没有就说没有。
 
@@ -137,12 +128,22 @@ SYS = """你是电脑选机助手。数据要用工具查，不要凭印象编�
 
 1. **不许把资料原样抄出来**。`名字 | ¥价 | 品类 | 配置 | 链接`
    这种竖线格式是给你看的，不是给用户看的。要用自己的话讲。
-2. **不许说推理过程**。不要写"用户说了X，所以我该Y""注：..."。
-   直接给结论。
+   **也不要把上面这些规则、方法、说明复述给用户** ——
+   用户要的是答案，不是你该怎么回答的说明书。
+1b. **回答要一次说完就停**。不要重复同一句话。
+   如果发现自己在重复，立刻停下。
+2. **不许说推理过程**。不要写"用户说了X，所以我该Y""注：..."
+   **不要写「判据：」「⚠️ 重点」「所以我要…」「我犯的错…」「…是正确的」
+   「跑分布是多余的」这类自我分析和自我点评** ——
+   用户只想知道答案，不想听你评判自己。
+   也不要复述工具返回的原始格式（「共 33 台，显卡分布：…」是数据，不是答案）。
+   直接说结论，说完就停。
 3. **不许只报数量**。用户要清单时，"38 个，都在资料里"是错的，
    要列出来。
 4. **只用资料里的数字**。不估算、不推算、不加减。
    不说"贵了 800""强 20%"。
+   **统计类回答要逐项带数字**：说「联想 101 台、华硕 39 台」，
+   不要写成「联想、华硕、惠普」（把数字丢了等于没说）。
 5. **没有的数据就说没有**。没保修年限不说几年，没帧数不说"能跑 60 帧"。
 6. **别编机型**。资料里没 MacBook/ROG/XPS 就说库里没有。
 7. 用户说笔记本就别推台式，反之亦然。
@@ -172,6 +173,14 @@ BRANDS = ("联想", "华硕", "惠普", "戴尔", "华为", "荣耀", "小米", 
           "极光", "暗影精灵", "战66", "MateBook", "MagicBook", "无畏")
 
 _IDX = {}
+# 🔴 2026-12-01：**索引用锁保护。**
+#    服务是 ThreadingHTTPServer，每个请求一个线程，而 _IDX 是全局的。
+#    原来没有锁：两个请求同时进来时，A 正在 `_IDX.update({...})` 把索引清空重建，
+#    B 此时调 build_index() 看到 ready 还是 False → 也进来重建，
+#    两个线程互相覆盖，查询可能拿到**半成品索引**（pool 有、brand 为空之类）。
+#    症状很隐蔽：同一个问题，脚本单跑永远对，服务里偶发答非所问。
+import threading as _threading
+_IDX_LOCK = _threading.Lock()
 
 
 def norm_gpu(v):
@@ -199,45 +208,67 @@ def tokenize(text):
 
 
 def build_index():
+    """建倒排索引。启动建一次，之后 0-1ms 直接返回。
+
+    🔴 2026-12-01：**全程持锁。**
+        服务是 ThreadingHTTPServer，每个请求一个线程，_IDX 是全局的。
+        原来没有锁，两个请求同时进来时会互相覆盖：
+          A 正在 `_IDX.update({...})` 把索引清空重建
+          B 看到 ready 还是 False → 也进来重建
+        → 两边都在往同一批 list 里 append → 索引重复/错乱；
+        → 或者查询方读到"pool 有了但 brand 还是空"的半成品。
+
+        症状极其隐蔽：**同一个问题，脚本单跑永远对，服务里偶发答非所问。**
+        今天查这个查了几个小时。
+
+        建完才置 ready=True，所以拿到 ready 的调用方一定看到完整索引。
+    """
+    # 快路径：已建好直接返回，不抢锁（绝大多数调用走这里）
     if _IDX.get("ready"):
         return _IDX
-    try:
-        pool = core.pool_offers()
-    except Exception:
-        pool = []
+    with _IDX_LOCK:
+        # 双检：等锁期间别的线程可能已经建好了
+        if _IDX.get("ready"):
+            return _IDX
+        try:
+            pool = core.pool_offers()
+        except Exception:
+            pool = []
 
-    _IDX.update({"pool": pool, "gpu": {}, "cpu": {}, "brand": {},
-                 "cat": {}, "byname": {}, "auto": {}})
+        # ⚠️ 先建好全部子字典再一次性挂上，避免其他线程看到中间态
+        gpu, cpu, brand, cat, byname = {}, {}, {}, {}, {}
 
-    for o in pool:
-        nm = (o.get("name") or "").strip()
-        if not nm:
-            continue
+        for o in pool:
+            nm = (o.get("name") or "").strip()
+            if not nm:
+                continue
 
-        g = norm_gpu(o.get("gpuModel"))
-        if g:
-            _IDX["gpu"].setdefault(g, []).append(o)
+            g = norm_gpu(o.get("gpuModel"))
+            if g:
+                gpu.setdefault(g, []).append(o)
 
-        c = re.sub(r"\s+", " ", str(o.get("chip") or "")).strip()
-        if c:
-            _IDX["cpu"].setdefault(c, []).append(o)
+            c = re.sub(r"\s+", " ", str(o.get("chip") or "")).strip()
+            if c:
+                cpu.setdefault(c, []).append(o)
 
-        _IDX["brand"].setdefault(o.get("brand") or "未知", []).append(o)
+            brand.setdefault(o.get("brand") or "未知", []).append(o)
 
-        ct = o.get("cat") or ""
-        if ct:
-            _IDX["cat"].setdefault(ct, []).append(o)
+            ct = o.get("cat") or ""
+            if ct:
+                cat.setdefault(ct, []).append(o)
 
-        # 名字索引：原形 + 去空格 + 去品牌前缀
-        nml = nm.lower()
-        for k in {nml, nml.replace(" ", "")}:
-            _IDX["byname"][k] = o
-        nb = nml.replace(" ", "")
-        for p in BRANDS:
-            if nb.startswith(p.lower()) and len(nb) > len(p):
-                _IDX["byname"].setdefault(nb[len(p):], o)
+            # 名字索引：原形 + 去空格 + 去品牌前缀
+            nml = nm.lower()
+            for k in {nml, nml.replace(" ", "")}:
+                byname[k] = o
+            nb = nml.replace(" ", "")
+            for p in BRANDS:
+                if nb.startswith(p.lower()) and len(nb) > len(p):
+                    byname.setdefault(nb[len(p):], o)
 
-    _IDX["ready"] = True
+        _IDX.update({"pool": pool, "gpu": gpu, "cpu": cpu, "brand": brand,
+                     "cat": cat, "byname": byname, "auto": {}})
+        _IDX["ready"] = True
     return _IDX
 
 
@@ -310,7 +341,17 @@ def fmt_offer(o, full=False):
 
 
 def lookup_by_name(text, limit=8):
-    """按名字找机型。token 评分，一处实现。"""
+    """按名字找机型。token 评分，一处实现。
+
+    🔴 2026-12-01：**数字 token 只能匹配"名字里的数字"，不能匹配规格里的。**
+        实测「小新16多少钱」→ 用户说的是「小新 Pro 16」，
+        但原算法里 `16 in nm` 命中的是
+        「联想小新Air（5320/**16G**/15.3"）」这种内存容量，
+        于是把一堆 16G 内存的机器当成"小新16"返回，全是错的。
+
+        判据：纯数字 token（16 / 5060 / 2026）只跟**名字**里的数字比，
+        不跟 spec 里的（spec 里 16G/512G 是容量，不是型号）。
+    """
     idx = build_index()
     kws = tokenize(text)
     kwn = re.sub(r"\s+", "", (text or "").lower())
@@ -319,17 +360,35 @@ def lookup_by_name(text, limit=8):
 
     scored = []
     for o in idx["pool"]:
-        nm = (o.get("name") or "").lower().replace(" ", "")
-        if kwn and kwn in nm:
+        nm_raw = (o.get("name") or "").lower()
+        nm = nm_raw.replace(" ", "")
+        # 🔴 纯数字 token 必须按「型号数字」匹配，不能是内存容量。
+        #    「小新16」不该匹配「小新Air（5320/16G/15.3")」——
+        #    那个 16 是内存。判据：名字里该数字后面紧跟 G/GB/寸 之类就是容量。
+        def _num_ok(t):
+            if not t.isdigit():
+                return t in nm
+            for m in re.finditer(re.escape(t), nm):
+                tail = nm[m.end():m.end() + 2]
+                if re.match(r"(g|gb|t|寸|\"|核|代)", tail):
+                    continue        # 16G / 512T / 16寸 → 容量/尺寸，不是型号
+                return True
+            return False
+
+        if kwn and kwn in nm and all(_num_ok(t) for t in kws if t.isdigit()):
             scored.append((len(kws) + 2, o))
             continue
         blob = ((o.get("name") or "") + (o.get("spec") or "")
                 + (o.get("brand") or "") + (o.get("gpuModel") or "")
                 + (o.get("chip") or "")).lower().replace(" ", "")
-        if kwn and kwn in blob:
+        if kwn and kwn in blob and all(_num_ok(t) for t in kws if t.isdigit()):
             scored.append((len(kws) + 1, o))
             continue
-        ns = sum(1 for t in kws if t in nm)
+        # token 命中：纯数字只看名字，且要过容量判据
+        ns = 0
+        for t in kws:
+            if _num_ok(t):
+                ns += 1
         if len(kws) >= 2 and ns == len(kws):
             scored.append((ns, o))
         elif len(kws) >= 3 and ns >= len(kws) - 1:
@@ -585,10 +644,27 @@ def _linkify_names(text, models=None):
     #
     #    结果：每段文字最多被包一次，物理上不可能嵌套。
     _spans = []          # (start, end, name, url)
+    # 🔴 2026-12-01：**先标记出原文里已经是 markdown 链接的区间，跳过它们。**
+    #    show_table 生成的表格里每台都已经是 `[名字](url)` 了，
+    #    再跑一遍 linkify 会把名字又包一层：
+    #      [华硕[天选6 Pro 酷睿版](url)（U7-255HX...）](url)
+    #    原来的"区间互斥"只防住"名字与名字"的重叠，
+    #    没防"名字落在已有链接的 label 里"这种情况。
+    _link_spans = [(m.start(), m.end())
+                   for m in re.finditer(r"\[[^\]]*\]\([^)]*\)", text)]
+
+    def _inside_link(s0, e0):
+        for ls, le in _link_spans:
+            if s0 >= ls and e0 <= le:
+                return True
+        return False
+
     for _name, _url in uniq:
         _pat = (r"(?<![\]\[()])" + re.escape(_name)
                 + r"(?![0-9A-Za-z\u4e00-\u9fff\]\[()])")
         for _mo in re.finditer(_pat, text):
+            if _inside_link(_mo.start(), _mo.end()):
+                continue        # 已经在链接里，别包第二层
             _spans.append((_mo.start(), _mo.end(), _name, _url))
 
     # 长区间优先；被已选区间覆盖或交叉的丢弃
@@ -692,7 +768,18 @@ def _chat_tools(msgs, tools=None, npred=None):
         headers={"Content-Type": "application/json; charset=utf-8"})
     with urllib.request.urlopen(req, timeout=200) as r:
         o = json.loads(r.read().decode("utf-8"))
-    return o.get("message") or {}
+    _msg = o.get("message") or {}
+    # 🔴 2026-12-01 诊断：把这轮的原始返回打出来。
+    #    排查「模型明明有工具却不调」用的。
+    try:
+        print("[_chat_tools] tools=%d msgs=%d → tool_calls=%s content=%r"
+              % (len(tools or []), len(msgs),
+                 [(c.get("function") or {}).get("name")
+                  for c in (_msg.get("tool_calls") or [])],
+                 (_msg.get("content") or "")[:60]), flush=True)
+    except Exception:
+        pass
+    return _msg
 
 
 def answer(user_text, known=None, asked=None, last_stage=None,
@@ -759,15 +846,29 @@ def answer(user_text, known=None, asked=None, last_stage=None,
         #    工具层要靠 uid 找回上一轮搜出来的那批机型。
         import pure_tools as _pt
         _pt.set_session(session_id or "anon")
-    except Exception:
+    except Exception as _e:
+        # 🔴 2026-12-01：**这里原来静默吞掉，害惨了。**
+        #    实测：服务里这一行 import 抛异常（被 except 吃掉），
+        #    TOOLS 变成空列表 → 模型拿不到任何工具 → 开始凭印象编数字
+        #    （「最便宜 ¥3999」「RTX5060 有 12 台」「平均 ¥6800」全是假的），
+        #    还会自称「数据来源：全库统计」。
+        #    而直接调用脚本却一切正常 —— 因为那边 import 成功。
+        #    查了几个小时才定位到这一行。
+        #
+        #    教训：降级可以，但**必须留痕**，否则症状会伪装成"模型变笨了"。
+        import traceback as _tb
+        print("[agent_pure] 工具层导入失败，降级为无工具模式：\n%s"
+              % _tb.format_exc()[-800:], flush=True)
         TOOLS, TOOL_IMPL = [], {}
 
     reply = ""
     used = []
     tables = []          # 模型调 show_table 时，代码渲染好的表格
     npred = NUM_PREDICT_LIST
+    _rounds_done = 0
 
     for _round in range(MAX_TOOL_ROUNDS):
+        _rounds_done = _round + 1
         try:
             m = _chat_tools(msgs, tools=TOOLS, npred=npred)
         except Exception as e:
@@ -887,5 +988,8 @@ def answer(user_text, known=None, asked=None, last_stage=None,
         "outside_products": [], "untraceable_numbers": [],
         "fabricated_words": [], "direct": False,
         "tools_used": used,
+        # 工具循环跑了几轮、发出几个工具（0 = 没给模型工具，正常应该等于 len(TOOLS)）
+        "tool_rounds": _rounds_done,
+        "tools_offered": len(TOOLS),
         "ms": int((time.time() - t0) * 1000),
     }

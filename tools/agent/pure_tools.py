@@ -92,6 +92,9 @@ TOOLS = [
                       "description": "最多返回几台，默认 15。用户说「前五台」就传 5"},
             "with_review": {"type": "boolean",
                             "description": "true 时每台附上规格推导的优缺点（用户问优缺点/怎么样时传）"},
+            "exclude": {"type": "array", "items": {"type": "string"},
+                        "description": "排除项，如 ['amd'] ['intel'] ['nvidia'] 或品牌名 '联想'。"
+                                       "用户说「不要amd」「不要联想」时传"},
         }}}},
     {"type": "function", "function": {
         "name": "get_model",
@@ -167,8 +170,13 @@ def _fmt_one(o, with_review=False):
 
 
 def t_search_models(keyword=None, budget=None, cat=None, limit=15,
-                    with_review=False):
+                    with_review=False, exclude=None):
     """搜机型。纯筛选，不做任何"用户想干嘛"的判断。
+
+    🔴 2026-12-01：**支持排除项（exclude）。**
+        实测「预算9000，打游戏，不要amd」→ 工具没有排除参数，
+        结果推了「拯救者R7000P（锐龙9 8940HX）」—— 用户明说不要 AMD。
+        模型没说错，是工具不给我表达这件事的入口。
 
     🔴 2026-12-01：**返回短序号，不发长 id、不发 url。**
 
@@ -198,17 +206,54 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
             pass
     if keyword:
         kw = str(keyword).strip()
-        # 先按品牌全量（含子系列：拯救者/小新/ThinkBook）
+        # ① 先按品牌全量（含子系列：拯救者/小新/ThinkBook）
         by_brand = AP.brand_models(kw)
         if by_brand:
             ids = {o.get("id") for o in by_brand}
             hit = [o for o in hit if o.get("id") in ids]
         else:
-            # 不是品牌 → 按名字/规格关键词
-            kl = kw.lower()
-            hit = [o for o in hit
-                   if kl in ((o.get("name") or "") + " " + (o.get("spec") or "")
-                             + " " + str(o.get("gpuModel") or "")).lower()]
+            # ② 按名字智能匹配（lookup_by_name 处理「小新16」→「小新 Pro 16」
+            #    这种口语简称，也处理型号数字不误命中内存容量）
+            named = AP.lookup_by_name(kw, 40)
+            if named:
+                ids = {o.get("id") for o in named}
+                hit = [o for o in hit if o.get("id") in ids]
+            else:
+                # ③ 兜底：去空格子串（型号/显卡类关键词，如 RTX5060）
+                kl = re.sub(r"\s+", "", kw.lower())
+                hit = [o for o in hit
+                       if kl in re.sub(r"\s+", "",
+                                       ((o.get("name") or "") + (o.get("spec") or "")
+                                        + str(o.get("gpuModel") or "")).lower())]
+
+    # 🔴 排除项（不要amd / 不要联想 / 不要nvidia）
+    #    用户明确排除的，一台都不能出现在结果里。
+    if exclude:
+        if isinstance(exclude, str):
+            exclude = [exclude]
+        ex = [str(x).strip().lower() for x in exclude if str(x).strip()]
+
+        def _banned(o):
+            blob = ((o.get("name") or "") + " " + (o.get("spec") or "") + " "
+                    + str(o.get("gpuModel") or "") + " "
+                    + str(o.get("chip") or "") + " "
+                    + (o.get("brand") or "")).lower()
+            for e in ex:
+                if e in ("amd", "锐龙", "ryzen") and re.search(
+                        r"amd|ryzen|锐龙|radeon", blob):
+                    return True
+                if e in ("intel", "英特尔", "酷睿") and re.search(
+                        r"intel|酷睿|英特尔|core i|ultra\s*\d", blob):
+                    return True
+                if e in ("nvidia", "英伟达") and re.search(
+                        r"nvidia|rtx|gtx|geforce", blob):
+                    return True
+                if e not in ("amd", "锐龙", "ryzen", "intel", "英特尔",
+                             "酷睿", "nvidia", "英伟达") and e in blob:
+                    return True
+            return False
+
+        hit = [o for o in hit if not _banned(o)]
 
     # 有预算 → 按贴近预算排（用户说"8000左右"不是"8000以下最便宜的先"）
     if budget:
@@ -281,11 +326,18 @@ def t_stats(field, keyword=None):
     pool = idx["pool"]
     from collections import Counter
     if keyword:
-        kl = str(keyword).lower()
+        # 🔴 2026-12-01：**匹配前统一去空格。**
+        #    gpuModel 里是「RTX 5060」（带空格），用户/模型传的是「RTX5060」，
+        #    原来直接子串比 → 匹配不到 → 41 台被过滤成 33 台，
+        #    模型照着这个错数字回答，还自称"全库统计"。
+        #    凡是型号类的比较都要去空格（RTX 5060 / RTX5060 / rtx 5060）。
+        kl = re.sub(r"\s+", "", str(keyword).lower())
         pool = [o for o in pool
-                if kl in ((o.get("name") or "") + (o.get("spec") or "")
-                          + str(o.get("gpuModel") or "")
-                          + (o.get("brand") or "")).lower()]
+                if kl in re.sub(r"\s+", "",
+                                ((o.get("name") or "") + (o.get("spec") or "")
+                                 + str(o.get("gpuModel") or "")
+                                 + str(o.get("chip") or "")
+                                 + (o.get("brand") or "")).lower())]
 
     if field == "brand":
         c = Counter((o.get("brand") or "未知") for o in pool)

@@ -83,6 +83,15 @@ def slim_result(r):
     out = {"stage": r.get("stage"), "reply": r.get("reply", ""), "slots": r.get("slots", {}),
            "asked": r.get("asked", []), "focus": r.get("focus"),
            "focusName": r.get("focusName")}
+    # 🔴 2026-12-01：**把工具调用记录投影出去**。
+    #    排查"模型有没有真的查数据"全靠这个：tools_used 为空
+    #    说明模型这轮是凭印象答的，数字必然不可信。
+    if r.get("tools_used") is not None:
+        out["tools"] = [t.get("tool") for t in r["tools_used"]]
+    if r.get("tools_offered") is not None:
+        out["tools_offered"] = r["tools_offered"]
+    if r.get("tool_rounds") is not None:
+        out["rounds"] = r["tool_rounds"]
     # 🔴🔴 2026-11-27 修：**known 必须投影出去**。
     #    没投影的话前端拿不到累积状态，下一轮 POST 回来 known=null，
     #    多轮上下文全丢。实测序列：
@@ -290,7 +299,21 @@ class H(BaseHTTPRequestHandler):
                 import urllib.request
                 with urllib.request.urlopen("http://127.0.0.1:11434/api/version", timeout=5) as r:
                     v = json.loads(r.read().decode()).get("version")
-                self._send(200, json.dumps({"ok": True, "ollama": v}))
+                # 🔴 2026-12-01：**带上进程真实状态**，排查"改了代码没生效"。
+                #    实测踩过：服务跑着旧代码/旧模式，用户测了一下午白测。
+                #    这里直接报出 WB_MODE、模块文件、是否有工具架构。
+                _info = {"ok": True, "ollama": v,
+                         "mode": os.environ.get("WB_MODE") or "(unset→rule)",
+                         "model": os.environ.get("MODEL") or "(unset)"}
+                try:
+                    import agent_pure as _ap
+                    _info["pure_file"] = _ap.__file__
+                    _info["pure_mtime"] = int(os.path.getmtime(_ap.__file__))
+                    _info["has_tools"] = hasattr(_ap, "_chat_tools")
+                    _info["has_old_extract"] = hasattr(_ap, "extract")
+                except Exception as _e2:
+                    _info["pure_err"] = repr(_e2)[:80]
+                self._send(200, json.dumps(_info))
             except Exception as e:
                 self._send(200, json.dumps({"ok": False, "err": str(e)[:80]}))
         elif path == "/api/stats":
@@ -632,6 +655,12 @@ class H(BaseHTTPRequestHandler):
                 "reply": (r.get("reply") or "")[:600],
                 "warnings": r.get("warnings"),
                 "issues": issues,
+                # 🔴 2026-12-01：把工具调用记进日志。
+                #    tools 为空 = 模型这轮没查数据、凭印象答的 → 数字不可信。
+                #    以后排查"答案不对"先看这个字段。
+                "tools": [t.get("tool") for t in (r.get("tools_used") or [])],
+                # 模型收到的轮次（调试用）：0 轮说明一次都没进工具循环
+                "rounds": r.get("tool_rounds"),
             })
             if r.get("result", {}).get("ranked"):
                 rec["ranked"] = [(x["name"], x["price"]) for x in r["result"]["ranked"]]
