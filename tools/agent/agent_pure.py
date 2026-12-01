@@ -61,8 +61,11 @@ SYS = """你是电脑选机助手。下面「资料」是程序按用户的话�
 
 ## 怎么回答
 
-**推荐**：挑一台。一两句说清它是什么、多少钱、为什么适合，
-再加一句要注意的。**总共 2-3 句，别啰嗦。**
+**推荐**：挑一台。**必须写成 markdown 链接**，格式：
+[机型名](资料里的url) + 一两句为什么适合 + 一句要注意的。总共 2-3 句。
+
+⚠️ **凡是提到的机型，每一台都要带链接**（包括顺手提的备选）。
+只给第一台带链接、后面的不带，用户点不了，等于没说完。
 
 **清单**：资料给几条就列几条，格式 `名字 ¥价格 链接`。
 
@@ -83,6 +86,8 @@ SYS = """你是电脑选机助手。下面「资料」是程序按用户的话�
 5. **没有的数据就说没有**。没保修年限不说几年，没帧数不说"能跑 60 帧"。
 6. **别编机型**。资料里没 MacBook/ROG/XPS 就说库里没有。
 7. 用户说笔记本就别推台式，反之亦然。
+8. **所有链接必须写成 [名字](url) 格式**，不许直接贴裸 url。
+   裸 url 在页面上点不了。**包括你自己写的表格里的链接也要用这个格式**。
 
 ## 口径
 
@@ -287,8 +292,15 @@ def extract(text, known=None):
     if not cl["budget"]:
         for m in re.finditer(r"(\d{3,6})", t):
             st = m.start()
-            if st > 0 and t[st - 1].isalpha():
-                continue
+            # _CJK_ISALPHA
+            # 🔴 2026-12-01：**中文的 isalpha() 也是 True**（「算」→ True）。
+            #    原来只判 isalpha()，导致「预算7000」的 7000 被当成型号数字跳过
+            #    → budget=None → 预查只给库概况 → 模型瞎推 → 编出「小米 14 Pro」。
+            #    只排除 ASCII 字母（RTX5060 的 X）。
+            if st > 0:
+                _pv = t[st - 1]
+                if _pv.isascii() and _pv.isalpha():
+                    continue
             v = int(m.group(1))
             if 500 <= v <= 100000:
                 cl["budget"] = v
@@ -343,8 +355,12 @@ def extract(text, known=None):
         cl["exclude"] = list(set(cl["exclude"] + kn["_exclude"]))
 
     # ── 要清单 / 要链接 ──
+    # 清单意图：“列 X”“X 有哪些”“所有 X”
+    #   ⚠️ 不能只看动词——「库里联想的机型」没有“列出”，
+    #   但它明显是要清单（否则为什么都不说就要列）。
     cl["want_list"] = bool(re.search(
-        r"所有|全部|列出|列举|都有什么|都有哪些|有哪些|清单|几台|多少台|分布|统计",
+        r"所有|全部|列出|列举|都有什么|都有哪些|有哪些|清单|几台|多少台|分布|统计|"
+        r"(机型|型号|机器|产品)\s*$",
         t))
     if re.search(r"推荐|买个|买什么|选个|怎么选|哪个好|介绍", t):
         cl["want_list"] = False    # 推荐语气 → 不是要清单
@@ -401,12 +417,18 @@ def gather(cl):
             r"笔记本|轻薄本|游戏本", cl.get("_text") or "")):
         items, label = lookup_parts(cl["part"], None if cl["want_list"] else 40)
         if items:
+            # _MD_TABLE
+            # markdown 表格：前端 renderMd 只认 `| 表头 |` + `|---|`，
+            # 链接必须是 `[文字](url)` 才会渲染成可点击的 <a>
             blocks.append("## %s配件（%d 个）" % (label, len(items)))
+            blocks.append("| 型号 | 参考价 |")
+            blocks.append("|---|---|")
             for x in items:
                 pr = x.get("price")
-                ln = "%s | %s | %s" % (x.get("name") or "",
-                                       ("¥%g" % pr) if pr else "-",
-                                       x.get("url") or "")
+                nm = (x.get("name") or "").replace("|", "/")
+                u = x.get("url") or ""
+                ln = "| [%s](%s) | %s |" % (nm, u,
+                                            ("¥%g" % pr) if pr else "-")
                 blocks.append(ln)
                 rows.append(ln)
 
@@ -418,10 +440,25 @@ def gather(cl):
         hit = [o for o in hit if not banned(o, cl["exclude"])]
         if hit:
             blocks.append("## 「%s」相关机型（%d 台）" % (cl["brand"], len(hit)))
-            for o in hit[:max_rows]:
-                ln = fmt_offer(o, full=cl["is_detail"] and len(hit) <= 3)
-                blocks.append(ln)
-                rows.append(ln)
+            # 清单类用表格；追问细节（多重/保修）才用整行文本
+            if cl["want_list"] and not cl["is_detail"]:
+                blocks.append("| 机型 | 到手价 | 配置 |")
+                blocks.append("|---|---|---|")
+                for o in hit[:max_rows]:
+                    nm = (o.get("name") or "").replace("|", "/")
+                    u = o.get("url") or ""
+                    pr = o.get("price")
+                    sp = (o.get("spec") or "")[:44].replace("|", "/")
+                    cell = "[%s](%s)" % (nm, u) if u else nm
+                    ln = "| %s | %s | %s |" % (
+                        cell, ("¥%g" % pr) if pr else "-", sp or "-")
+                    blocks.append(ln)
+                    rows.append(ln)
+            else:
+                for o in hit[:max_rows]:
+                    ln = fmt_offer(o, full=cl["is_detail"] and len(hit) <= 3)
+                    blocks.append(ln)
+                    rows.append(ln)
             if len(hit) > max_rows:
                 blocks.append("...还有 %d 台" % (len(hit) - max_rows))
 
@@ -441,10 +478,24 @@ def gather(cl):
             cond.append("已排除 " + "、".join(cl["exclude"]))
         if cand:
             blocks.append("## %s（%d 台）" % ("、".join(cond), len(cand)))
-            for o in cand[:max_rows]:
-                ln = fmt_offer(o)
-                blocks.append(ln)
-                rows.append(ln)
+            if cl["want_list"]:
+                blocks.append("| 机型 | 到手价 | 配置 |")
+                blocks.append("|---|---|---|")
+                for o in cand[:max_rows]:
+                    nm = (o.get("name") or "").replace("|", "/")
+                    u = o.get("url") or ""
+                    pr = o.get("price")
+                    sp = (o.get("spec") or "")[:44].replace("|", "/")
+                    cell = "[%s](%s)" % (nm, u) if u else nm
+                    ln = "| %s | %s | %s |" % (
+                        cell, ("¥%g" % pr) if pr else "-", sp or "-")
+                    blocks.append(ln)
+                    rows.append(ln)
+            else:
+                for o in cand[:max_rows]:
+                    ln = fmt_offer(o)
+                    blocks.append(ln)
+                    rows.append(ln)
             if len(cand) > max_rows:
                 blocks.append("...还有 %d 台" % (len(cand) - max_rows))
         else:
@@ -500,9 +551,17 @@ def gather(cl):
                                   % (_kw, len(hit),
                                      ("，¥%g 到 ¥%g" % (ps[0], ps[-1]))
                                      if ps else ""))
+                    blocks.append("| 机型 | 到手价 | 配置 |")
+                    blocks.append("|---|---|---|")
                     for o in sorted(hit, key=lambda x:
                                     x.get("price") or 9e9)[:max_rows]:
-                        ln = fmt_offer(o)
+                        nm = (o.get("name") or "").replace("|", "/")
+                        u = o.get("url") or ""
+                        pr = o.get("price")
+                        sp = (o.get("spec") or "")[:44].replace("|", "/")
+                        cell = "[%s](%s)" % (nm, u) if u else nm
+                        ln = "| %s | %s | %s |" % (
+                            cell, ("¥%g" % pr) if pr else "-", sp or "-")
                         blocks.append(ln)
                         rows.append(ln)
                 else:
@@ -575,13 +634,86 @@ def call_model(msgs, npred=None):
     return (o.get("message") or {}).get("content") or ""
 
 
+def _url_whitelist():
+    """库里真实存在的 URL 集合。启动建一次。"""
+    if _IDX.get("urls"):
+        return _IDX["urls"]
+    urls = set()
+    try:
+        for o in build_index()["pool"]:
+            u = (o.get("url") or "").strip()
+            if u:
+                urls.add(u.rstrip("/"))
+    except Exception:
+        pass
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        p = os.path.join(here, "..", "..", "data", "parts.json")
+        data = json.load(open(p, encoding="utf-8"))
+        for node in data.values():
+            for x in ((node or {}).get("items") or []):
+                u = (x.get("url") or "").strip()
+                if u:
+                    urls.add(u.rstrip("/"))
+    except Exception:
+        pass
+    _IDX["urls"] = urls
+    return urls
+
+
+def _clean_urls(text):
+    """把库里不存在的 URL 降级成纯文本。
+
+    🔴 2026-12-01：**模型会编 URL**（实测编出 item.jd.com/100011111111111）。
+    用户点进去 404 —— 比不给链接更糟。
+
+    这不是"改写模型的话"，是防止假链接伤害用户。
+    和「不许编数字」同一类：编 URL 也是编。
+    """
+    if not text or "http" not in text:
+        return text
+    _URL_WHITELIST = _url_whitelist()
+    if not _URL_WHITELIST:
+        return text
+
+    def _fix(m):
+        label, url = m.group(1), m.group(2)
+        if url.rstrip("/") in _URL_WHITELIST:
+            return m.group(0)
+        # 库里没有 → 只留名字，不给链接
+        return label
+
+    return re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", _fix, text)
+
+
+def _strip_phone_models(text):
+    """把「小米 14 Pro」这类手机型号降级掉。
+
+    🔴 2026-12-01：**模型会编手机型号**（实测「小米 14 Pro」）。
+    库里只有「小米Book Pro」，模型记混了。
+
+    ⚠️ 保守：只拦「品牌 + 纯数字 + Pro/Max/Ultra」这种典型手机命名。
+       不动「小新 Pro 16」「天选6 Pro」这类正常笔记本命名。
+    """
+    if not text:
+        return text
+    _PHONE = (r"(小米|红米|华为|荣耀|OPPO|vivo|一加|真我|魅族)\s*"
+              r"(\d{1,2}|K\d{2}|Note\s*\d{1,2})\s*"
+              r"(Pro|Max|Ultra|Plus|青春版|至尊版)?")
+    return re.sub(_PHONE, r"\1", text)
+
+
 def linkify(text):
-    """把机型名包成 markdown 链接（前端渲染需要，不改内容）。"""
+    """校验 URL + 拦手机型号 + 包 markdown 链接。"""
+    text = _strip_phone_models(text)
+    text = _clean_urls(text)
     try:
         import agent as _b
-        return _b._linkify_models(text)
+        text = _b._linkify_models(text)
     except Exception:
-        return text
+        pass
+    # linkify_models 也会自己加链接，再过一遍校验
+    return _clean_urls(text)
 
 
 def warmup():
@@ -609,9 +741,9 @@ def answer(user_text, known=None, asked=None, last_stage=None,
 
     # ── 纯清单：脚本直出 ──
     if pure_list:
-        head = blocks[0] if blocks and blocks[0].startswith("##") else ""
-        body = "\n".join(rows)
-        reply = (head + "\n" + body) if head else body
+        # 整块拼起来（含表头 | 型号 | 价格 | 和分隔行 |---|），
+        # 只拼 head + rows 会丢表头，前端就不是表格了。
+        reply = "\n".join(blocks)
         nk = dict(kn)
         if cl["topic"]:
             nk["_lastTopic"] = cl["topic"]
@@ -662,12 +794,26 @@ def answer(user_text, known=None, asked=None, last_stage=None,
         nk["_exclude"] = cl["exclude"]
     if cl["topic"]:
         nk["_lastTopic"] = cl["topic"]
+    # 🔴 2026-12-01：**挑回答里最靠前的完整机型名**，不是"任意一个能匹配的"。
+    #    实测：回答推了「小新 Pro 16」，但 _lastFocus 记成了另一台，
+    #    下一轮「介绍优缺点」给的数据和前面说的不一致（处理器说法不同）。
     try:
+        _best = None
         for o in build_index()["pool"]:
             nm = o.get("name") or ""
-            if len(nm) >= 4 and nm in (reply or ""):
-                nk["_lastFocus"] = o.get("id")
-                break
+            if len(nm) < 6:
+                continue
+            _pos = (reply or "").find(nm)
+            if _pos < 0:
+                # 去掉规格括号再试（库里名字常带（i7-xxx/16G/...））
+                _short = re.sub(r"[（(][^)）]*[)）]", "", nm).strip()
+                if len(_short) >= 6:
+                    _pos = (reply or "").find(_short)
+            if _pos >= 0:
+                if _best is None or _pos < _best[0]:
+                    _best = (_pos, o)
+        if _best:
+            nk["_lastFocus"] = _best[1].get("id")
     except Exception:
         pass
 

@@ -569,7 +569,11 @@ function parseReply(text){
       if(seg[i].t==='p'){
         var arr=[];
         while(i<seg.length&&seg[i].t==='p'){ arr.push(seg[i].s); i++ }
-        out+='<p class="say">'+esc(arr.join('\n')).replace(/\n/g,'<br>')+'</p>';
+        /* 🔴 2026-12-01：段落必须用 inlineMd，不能只用 esc。
+   实测：`[拯救者Y9000P](https://...)` 在段落里原样输出，点不了；
+   表格里的能点（mdTable 内部用了 inlineMd）。
+   用户反馈：「链接不可点击」。 */
+        out+='<p class="say">'+inlineMd(arr.join('\n')).replace(/\n/g,'<br>')+'</p>';
       } else {
         var startN=seg[i].n, items=[];
         while(i<seg.length&&seg[i].t==='li'){ items.push(seg[i].s); i++ }
@@ -582,7 +586,7 @@ function parseReply(text){
   return {html:out+quote};
 }
 function itemHTML(s){
-  return esc(s).replace(/^(.+?)\s*——\s*/, '<b>$1</b> —— ');
+  return inlineMd(s).replace(/^(.+?)\s*——\s*/, '<b>$1</b> —— ');
 }
 
 var SLOT_CN={cat:'品类',budget:'预算',purpose:'用途',years:'用几年',carry:'带出门',dormWatt:'宿舍功耗'};

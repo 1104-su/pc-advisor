@@ -4483,7 +4483,7 @@
    "priceCapturedAt": "2026-11-10T00:57:00+08:00",
    "shopType": "self",
    "shopName": "神舟电脑京东自营旗舰店",
-   "url": null,
+   "url": "https://item.jd.com/10225903910189.html",
    "energyModel": "CV36S07",
    "platformSkuId": null,
    "dataFrom": {
@@ -4586,7 +4586,7 @@
    "priceCapturedAt": "2026-11-10T01:02:00+08:00",
    "shopType": "self",
    "shopName": "小米京东自营旗舰店",
-   "url": null,
+   "url": "https://item.jd.com/10218286158282.html",
    "energyModel": null,
    "platformSkuId": null,
    "dataFrom": {
@@ -4686,15 +4686,15 @@
       "evidence": "smzdm 爆料实采"
      }
     ],
-    "net": 9946.02,
+    "net": 9399,
     "subsidy": 1491.9,
-    "final": 8455.02,
-    "basisNote": "荣耀自营旗舰店页面价 ¥10149；PLUS 补贴 202.98 → 9946.02；国补 15%（1491.9）→ 8455.02。smzdm 爆料实付 8449（差 6 元为补贴口径取整）。其他店：设备旗舰店 8754.15 / 官方旗舰店常卖 8839.15"
+    "final": 9399,
+    "basisNote": "荣耀自营旗舰店页面价 ¥10149；PLUS 补贴 202.98 → 9946.02；国补 15%（1491.9）→ 8455.02。smzdm 爆料实付 8449（差 6 元为补贴口径取整）。其他店：设备旗舰店 8754.15 / 官方旗舰店常卖 8839.15 | 2026-12-01 用户提供到手价 ¥9399（原记 ¥8455.02）"
    },
    "priceCapturedAt": "2026-11-10T01:07:00+08:00",
    "shopType": "self",
    "shopName": "荣耀京东自营旗舰店",
-   "url": null,
+   "url": "https://item.jd.com/100252337015.html",
    "energyModel": "XWC-P",
    "platformSkuId": null,
    "dataFrom": {
@@ -4788,15 +4788,15 @@
    "price": {
     "list": 4299,
     "discounts": [],
-    "net": 4299,
+    "net": 6399,
     "subsidy": 644.85,
-    "final": 3654.15,
-    "basisNote": "京东活动价 ¥4299，国补 15%（644.85）→ 3654.15（ZOL 两篇行情稿同口径，2026-02 月价）。另有 Linux 版 5690→4449.75。历史低价已进入 3654 区间，是全库最便宜的有独显…不对——是全库最便宜的 16 吋大屏办公本"
+    "final": 6399,
+    "basisNote": "京东活动价 ¥4299，国补 15%（644.85）→ 3654.15（ZOL 两篇行情稿同口径，2026-02 月价）。另有 Linux 版 5690→4449.75。历史低价已进入 3654 区间，是全库最便宜的有独显…不对——是全库最便宜的 16 吋大屏办公本 | 2026-12-01 用户提供到手价 ¥6399（原记 ¥3654.15）"
    },
    "priceCapturedAt": "2026-11-10T01:12:00+08:00",
    "shopType": "self",
    "shopName": "华为京东自营旗舰店",
-   "url": null,
+   "url": "https://item.jd.com/100403249096.html",
    "energyModel": null,
    "platformSkuId": null,
    "dataFrom": {
@@ -5971,7 +5971,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/100349634900.html"
   },
   {
    "id": "add-honorx14-amd",
@@ -6077,7 +6078,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10237778881374.html"
   },
   {
    "id": "add-matebook14-2026",
@@ -6191,7 +6193,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/100343412164.html"
   },
   {
    "id": "add-magicbookpro14",
@@ -6419,7 +6422,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10234757377646.html"
   },
   {
    "id": "add-xingbookproair14",
@@ -6529,7 +6533,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10237951553571.html"
   },
   {
    "id": "add-adou14air",
@@ -6645,7 +6650,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10235494209791.html"
   },
   {
    "id": "add-tianxuan6pro",
@@ -6853,7 +6859,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10233211997612.html"
   },
   {
    "id": "add-laiku-zhan7000",
@@ -6984,7 +6991,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10235407460851.html"
   },
   {
    "id": "add-legion-r7000x-2026",
@@ -7082,7 +7090,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10223890977110.html"
   },
   {
    "id": "add-thunde-renjian16-13650",
@@ -7186,7 +7195,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10233892839969.html"
   },
   {
    "id": "add-acer-predator-helios9",
@@ -7638,7 +7648,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/100428711022.html"
   },
   {
    "id": "add-thunde-renjian-s",
@@ -7764,7 +7775,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10172531993595.html"
   },
   {
    "id": "add-canglong18pro-jd",
@@ -7879,7 +7891,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10208175685680.html"
   },
   {
    "id": "add-omen-pro15-jd",
@@ -8036,10 +8049,10 @@
    "price": {
     "list": null,
     "discounts": [],
-    "net": 15499,
+    "net": 19489,
     "subsidy": null,
-    "final": 15499,
-    "basisNote": "太平洋（联想官网上架稿）：RTX5060 版补贴到手价 15499。⚠️ 划线价未抓（反推 18234 非整数不采信），PENDING-VERIFY"
+    "final": 19489,
+    "basisNote": "太平洋（联想官网上架稿）：RTX5060 版补贴到手价 15499。⚠️ 划线价未抓（反推 18234 非整数不采信），PENDING-VERIFY | 2026-12-01 用户提供到手价 ¥19489（原记 ¥15499）"
    },
    "priceCapturedAt": "2026-11-11T21:50:00+08:00",
    "shopType": "official",
@@ -8080,7 +8093,8 @@
      "text": "未查到能效备案，国补不一定拿得到",
      "basis": "efficiency 为空"
     }
-   ]
+   ],
+   "url": "https://item.jd.com/10171183122033.html"
   },
   {
    "id": "add-redmibookpro14-2026",
@@ -8187,113 +8201,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
-  },
-  {
-   "id": "add-magicbookpro16-2026",
-   "name": "荣耀 MagicBook Pro 16 2026（Ultra5-338H/32G/1T/京东/¥6969）",
-   "brand": "荣耀",
-   "cat": "thin",
-   "cpu": {
-    "model": "Ultra 5 338H",
-    "vendor": "Intel",
-    "cores": 12,
-    "threads": 12,
-    "baseW": null,
-    "maxW": null,
-    "coreSrc": "太平洋产品库 12核12线程（头条表格写 16核 疑误）"
-   },
-   "ram": {
-    "gb": 32,
-    "type": "LPDDR5X-8533",
-    "config": null,
-    "form": "soldered",
-    "slots": 0,
-    "maxGB": 32
-   },
-   "storageGB": 1024,
-   "gpu": {
-    "model": "Intel Arc B370",
-    "vendor": "Intel",
-    "vramGB": 0,
-    "type": "integrated",
-    "tgpBaseW": null,
-    "tgpMaxW": null,
-    "boost": null,
-    "tgpNA": true
-   },
-   "screen": {
-    "sizeInch": 16,
-    "widthPx": 3072,
-    "heightPx": 1920,
-    "refreshHz": 120,
-    "panel": "LCD",
-    "colorGamut": {
-     "srgb": 100
-    },
-    "brightnessNit": 500
-   },
-   "batteryWh": 92,
-   "weightKg": 1.8,
-   "ports": [
-    "USB-A ×2",
-    "USB-C ×1",
-    "雷电4 ×1",
-    "HDMI 2.1"
    ],
-   "efficiency": null,
-   "certModel": null,
-   "energyModel": null,
-   "efficiencyStatus": "missing",
-   "throttle": null,
-   "confidence": "low",
-   "dataFrom": {
-    "spec": "2026-11-11 晚 WebSearch 快照（演示扩充）",
-    "price": "2026-11-11 WebSearch 快照 PENDING-VERIFY"
-   },
-   "price": {
-    "list": 8199,
-    "discounts": [],
-    "net": 6969.15,
-    "subsidy": 1229.85,
-    "final": 6969.15,
-    "basisNote": "头条导购：338H 版京东国补后 6969；6969.15÷0.85=8199 整数 → list 反推。⚠️ 京东直读另一 338H SKU（星辰灰）标 9299/常卖9199，SKU 价差大，PENDING-VERIFY"
-   },
-   "priceCapturedAt": "2026-11-11T21:50:00+08:00",
-   "shopType": "self",
-   "shopName": "京东自营（多店）",
-   "dataGaps": [
-    "efficiency",
-    "throttle",
-    "页面截图核对",
-    "screen 120/165Hz 两 SKU 存差异"
-   ],
-   "cpuId": "ultra-5-338h",
-   "specSource": "京东直读（XWC-P）+ 头条导购 + ZOL；92Wh/16寸 3K/165Hz(X7版)/120Hz(338H版)",
-   "priceSource": "2026-11-11 搜索快照 PENDING-VERIFY（未回页面截图核对）",
-   "derivedNotes": [
-    {
-     "kind": "con",
-     "text": "内存是板载焊死的，买定没有升级空间，32G 就是顶格",
-     "basis": "upgrade=None / ram.form=soldered / slots=0"
-    },
-    {
-     "kind": "con",
-     "text": "核显机型，没有独立显存，跑不了要独显的任务",
-     "basis": "gpu.type=integrated / vramGB=0"
-    },
-    {
-     "kind": "con",
-     "text": "未查到能效备案，国补不一定拿得到",
-     "basis": "efficiency 为空"
-    }
-   ],
-   "backfilled": [
-    "derivedNotes"
-   ],
-   "url": "https://detail.zol.com.cn/series/16/10926025_1.html",
-   "urlSource": "zol-series-search",
-   "zolName": "荣耀MagicBook Pro 16 2026"
+   "url": "https://item.jd.com/10216878047553.html"
   },
   {
    "id": "add-tianxuan6pro-intel",
@@ -8485,7 +8394,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10239282755983.html"
   },
   {
    "id": "add-yinxing-p16pro-xingfeng",
@@ -8587,7 +8497,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10234256592222.html"
   },
   {
    "id": "add-r9000p-2026-32g",
@@ -8699,7 +8610,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10156572856608.html"
   },
   {
    "id": "add-thinkbook16p-2026",
@@ -8807,7 +8719,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10178895795408.html"
   },
   {
    "id": "add-jiaolong16pro-5070ti",
@@ -8916,7 +8829,8 @@
    ],
    "backfilled": [
     "derivedNotes"
-   ]
+   ],
+   "url": "https://item.jd.com/10223478565942.html"
   },
   {
    "id": "zol-2164759",
@@ -41545,6 +41459,116 @@
    "bodyWidthMm": 310.5,
    "brightness": 600,
    "cooling": "双风扇，双散热"
+  }
+ ],
+ "_archived": [
+  {
+   "id": "add-magicbookpro16-2026",
+   "name": "荣耀 MagicBook Pro 16 2026（Ultra5-338H/32G/1T/京东/¥6969）",
+   "brand": "荣耀",
+   "cat": "thin",
+   "cpu": {
+    "model": "Ultra 5 338H",
+    "vendor": "Intel",
+    "cores": 12,
+    "threads": 12,
+    "baseW": null,
+    "maxW": null,
+    "coreSrc": "太平洋产品库 12核12线程（头条表格写 16核 疑误）"
+   },
+   "ram": {
+    "gb": 32,
+    "type": "LPDDR5X-8533",
+    "config": null,
+    "form": "soldered",
+    "slots": 0,
+    "maxGB": 32
+   },
+   "storageGB": 1024,
+   "gpu": {
+    "model": "Intel Arc B370",
+    "vendor": "Intel",
+    "vramGB": 0,
+    "type": "integrated",
+    "tgpBaseW": null,
+    "tgpMaxW": null,
+    "boost": null,
+    "tgpNA": true
+   },
+   "screen": {
+    "sizeInch": 16,
+    "widthPx": 3072,
+    "heightPx": 1920,
+    "refreshHz": 120,
+    "panel": "LCD",
+    "colorGamut": {
+     "srgb": 100
+    },
+    "brightnessNit": 500
+   },
+   "batteryWh": 92,
+   "weightKg": 1.8,
+   "ports": [
+    "USB-A ×2",
+    "USB-C ×1",
+    "雷电4 ×1",
+    "HDMI 2.1"
+   ],
+   "efficiency": null,
+   "certModel": null,
+   "energyModel": null,
+   "efficiencyStatus": "missing",
+   "throttle": null,
+   "confidence": "low",
+   "dataFrom": {
+    "spec": "2026-11-11 晚 WebSearch 快照（演示扩充）",
+    "price": "2026-11-11 WebSearch 快照 PENDING-VERIFY"
+   },
+   "price": {
+    "list": 8199,
+    "discounts": [],
+    "net": 6969.15,
+    "subsidy": 1229.85,
+    "final": 6969.15,
+    "basisNote": "头条导购：338H 版京东国补后 6969；6969.15÷0.85=8199 整数 → list 反推。⚠️ 京东直读另一 338H SKU（星辰灰）标 9299/常卖9199，SKU 价差大，PENDING-VERIFY"
+   },
+   "priceCapturedAt": "2026-11-11T21:50:00+08:00",
+   "shopType": "self",
+   "shopName": "京东自营（多店）",
+   "dataGaps": [
+    "efficiency",
+    "throttle",
+    "页面截图核对",
+    "screen 120/165Hz 两 SKU 存差异"
+   ],
+   "cpuId": "ultra-5-338h",
+   "specSource": "京东直读（XWC-P）+ 头条导购 + ZOL；92Wh/16寸 3K/165Hz(X7版)/120Hz(338H版)",
+   "priceSource": "2026-11-11 搜索快照 PENDING-VERIFY（未回页面截图核对）",
+   "derivedNotes": [
+    {
+     "kind": "con",
+     "text": "内存是板载焊死的，买定没有升级空间，32G 就是顶格",
+     "basis": "upgrade=None / ram.form=soldered / slots=0"
+    },
+    {
+     "kind": "con",
+     "text": "核显机型，没有独立显存，跑不了要独显的任务",
+     "basis": "gpu.type=integrated / vramGB=0"
+    },
+    {
+     "kind": "con",
+     "text": "未查到能效备案，国补不一定拿得到",
+     "basis": "efficiency 为空"
+    }
+   ],
+   "backfilled": [
+    "derivedNotes"
+   ],
+   "url": "https://detail.zol.com.cn/series/16/10926025_1.html",
+   "urlSource": "zol-series-search",
+   "zolName": "荣耀MagicBook Pro 16 2026",
+   "_deletedAt": "2026-12-01T10:15:49",
+   "_deleteReason": "与 jd-honor-magicbookpro16-u5338h-32g-1t-20261109 配置重复（Ultra5-338H/32G/1T），价格不同需人工确认；用户 2026-12-01 确认保留 9399 那条"
   }
  ]
 }
