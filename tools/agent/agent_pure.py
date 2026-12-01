@@ -56,7 +56,7 @@ SYS = """你是电脑选机助手。下面「资料」是程序按用户的话�
 
 ## 数据边界
 
-- 机型库全是笔记本（轻薄本 + 游戏本），共 228 台
+- 机型库全是笔记本（轻薄本 + 游戏本）
 - 台式机是拼装的，资料给的是配件清单（显卡/CPU/内存/固态…）
 
 ## 怎么回答
@@ -100,7 +100,10 @@ SYS = """你是电脑选机助手。下面「资料」是程序按用户的话�
 # ══════════════════════════════════════════════════════════════════
 
 CAT_CN = {"thin": "轻薄本", "gaming": "游戏本",
-          "desktop": "台式整机", "upgrade": "升级件"}
+          "desktop": "台式整机", "upgrade": "升级件",
+          # 「笔记本」是泛称：池子里全是笔记本，等于不限品类。
+          # idx["cat"] 里没有这个 key，gather 的 .get(cat, pool) 自然退回全池。
+          "laptop": "笔记本"}
 
 # 配件类别词（用于判断"用户问的是哪类配件"）
 PART_WORDS = {
@@ -200,8 +203,14 @@ def fmt_offer(o, full=False):
         bits.append(CAT_CN[o["cat"]])
     if o.get("spec"):
         bits.append(o["spec"])
-    if o.get("weightKg"):
-        bits.append("%.2fkg" % o["weightKg"])
+    # 🔴 2026-12-01：**走 core.effective_weight()，不要裸读 weightKg**。
+    #    裸读会让「只有评价里写了重量、结构化字段为空」的机器
+    #    显示不出重量（实测库里 6 台）。core 那边已经做了
+    #    「结构化字段优先、文本兜底」，这里再判一遍就是判据漂移
+    #    （test_weight 的 W8 专抓这个，历史复现过 9 次）。
+    _w = core.effective_weight(o)
+    if _w:
+        bits.append("%.2fkg" % _w)
     if o.get("url"):
         bits.append(o["url"])
     if o.get("hasReview"):
@@ -285,6 +294,15 @@ def extract(text, known=None):
           "exclude": [], "want_list": False, "want_link": False,
           "topic": None, "is_detail": False}
 
+    # ── 这轮是不是在「接着说上一轮那批」──
+    # 🔴 2026-12-01：品牌/配件**不能无条件继承**。
+    #    反例：「查看联想电脑」→「推荐一台打游戏的」，
+    #    无条件继承 brand=联想 就把用户没说过的条件硬塞进去了。
+    #    只有出现指代/延续词时才接上一轮，其余情况按用户这轮说的算。
+    _ref = bool(re.search(r"他们|它们|这些|那些|这台|那台|这款|那款|上面|刚才|"
+                          r"继续|接着|还有|其余|其他|别的|剩下的|再列|再看|"
+                          r"详细|具体|全部|所有", t))
+
     # ── 预算：数字前面是字母就跳过（RTX5060 的 5060 不是预算）──
     for m in re.finditer(r"(\d+(?:\.\d+)?)\s*[wW万]", t):
         cl["budget"] = int(float(m.group(1)) * 10000)
@@ -315,11 +333,32 @@ def extract(text, known=None):
         cl["budget"] = kn.get("budget")
 
     # ── 品类 ──
-    if re.search(r"游戏本|打游戏|打3a|3a|网游|吃鸡|永劫|原神|lol|电竞", tl):
-        cl["cat"] = "gaming"
-    elif re.search(r"轻薄本|办公|上课|写代码|编程|出差|通勤|便携", tl):
-        cl["cat"] = "thin"
-    elif kn.get("cat"):
+    # 🔴 2026-12-01：**「笔记本 / 台式机」这种明确的品类词，原先一个都没匹配上。**
+    #    实测「笔记本」单独一句 → cat=None → 数据块只剩「库概况」→
+    #    模型不知道该说什么，开始输出推理过程（reason_leak 的主要来源）。
+    #    这里只读「用户明确说了是哪种」，不推断用途（推断归下面「按用途」那档）。
+    if re.search(r"台式|装机|组装|主机|塔式", tl):
+        cl["cat"] = "desktop"
+    elif re.search(r"笔记本|轻薄本|游戏本|笔电|本子", tl):
+        # 泛称「笔记本」→ 池子里全是笔记本，等于不限，留给下面按用途细分
+        _up = re.search(r"游戏本|打游戏|打3a|3a|网游|吃鸡|永劫|原神|lol|"
+                        r"电竞|剪视频|渲染|建模", tl)
+        _dn = re.search(r"轻薄本|办公|上课|写代码|编程|出差|通勤|便携|"
+                        r"带着走|带出门|续航|轻一点|轻便", tl)
+        if _up:
+            cl["cat"] = "gaming"
+        elif _dn:
+            cl["cat"] = "thin"
+        else:
+            cl["cat"] = "laptop"
+    if not cl["cat"]:
+        # 只说用途、没说品类 → 按用途推断（原来这一档就够用，保留）
+        if re.search(r"游戏本|打游戏|打3a|3a|网游|吃鸡|永劫|原神|lol|电竞", tl):
+            cl["cat"] = "gaming"
+        elif re.search(r"轻薄本|办公|上课|写代码|编程|出差|通勤|便携|"
+                       r"带着走|带出门|续航|轻一点|轻便", tl):
+            cl["cat"] = "thin"
+    if not cl["cat"] and kn.get("cat"):
         cl["cat"] = kn["cat"]
 
     # ── 品牌/系列 ──
@@ -333,6 +372,14 @@ def extract(text, known=None):
             else:
                 cl["brand"] = b
             break
+    # 🔴 2026-12-01：**品牌要能继承**。
+    #    实测 11-30 16:05 那次：
+    #      「查看全部的联想电脑，详细数据也列出来」→ brand=联想 ✓
+    #      「我要看他们的详细数据」               → brand=None ✗
+    #    第二轮整个数据块只剩「库概况」，模型没事可干就开始输出推理。
+    #    「他们的」这种指代没有任何词能单独匹配上，唯一能接的是上一轮的槽位。
+    if not cl["brand"] and _ref:
+        cl["brand"] = kn.get("brand")
 
     # ── 配件 ──
     for kind, words in PART_WORDS.items():
@@ -340,6 +387,19 @@ def extract(text, known=None):
             cl["part"] = kind
             cl["topic"] = PART_WORDS[kind][0]
             break
+    # 🔴 2026-12-01：**配件类别要能继承**。
+    #    实测 11-30 16:14 那次：
+    #      「列举出笔记本配置里，所有的显卡配置有哪些」→ part=gpu，只给分布
+    #      「我要看他们的详细数据」                    → part=None ✗ 数据块变库概况
+    #    「他们的」指的就是上一轮那批显卡，继承下来才能接着查。
+    if not cl["part"] and _ref and kn.get("part"):
+        cl["part"] = kn["part"]
+        cl["topic"] = PART_WORDS[cl["part"]][0]
+        # 🔴 继承来的配件 ≠ 用户这轮要配件。
+        #    「我要看他们的详细数据」：上一轮问的是库里机型的显卡分布，
+        #    「他们」指那批**机型**，不是配件库里的显卡。
+        #    继承只用来接住话题，不能让 gather 改去查配件库。
+        cl["_partInh"] = True
 
     # ── 排除条件：「不要amd」「不要联想」──
     if re.search(r"不要\s*amd|不要锐龙|不要\s*ryzen|不要红厂", tl):
@@ -360,6 +420,13 @@ def extract(text, known=None):
     #   但它明显是要清单（否则为什么都不说就要列）。
     cl["want_list"] = bool(re.search(
         r"所有|全部|列出|列举|都有什么|都有哪些|有哪些|清单|几台|多少台|分布|统计|"
+        # 🔴 2026-12-01：**「详细数据」也是要清单**。
+        #    实测 11-30 16:17「我要看他们的详细数据」：
+        #    数据块已经是 216 台的完整表格，但这个词不在词表里 →
+        #    want_list=False → 不当清单 → 交给模型重抄 →
+        #    模型开始输出「「详细数据」是指…所以我要…」的推理过程。
+        #    这类请求是纯数据罗列，按交接文档第 5 条应脚本直出。
+        r"详细数据|详细参数|具体参数|配置单|配置\s*$|"
         r"(机型|型号|机器|产品)\s*$",
         t))
     if re.search(r"推荐|买个|买什么|选个|怎么选|哪个好|介绍", t):
@@ -411,10 +478,13 @@ def gather(cl):
     max_rows = 40 if cl["want_list"] else (8 if cl["is_detail"] else 5)
 
     # ── 台式 + 配件词 → 配件清单 ──
+    # _partInh：配件类型是从上一轮继承来的，只用来接住话题，
+    #           不当作"这轮要配件库"，否则「他们的详细数据」会跳去查配件表。
     desk_part = bool(re.search(r"台式|装机|配件|组装|主机",
                               cl.get("_text") or "")) and cl["part"]
-    if cl["part"] and (desk_part or not re.search(
-            r"笔记本|轻薄本|游戏本", cl.get("_text") or "")):
+    if cl["part"] and not cl.get("_partInh") and (
+            desk_part or not re.search(
+                r"笔记本|轻薄本|游戏本", cl.get("_text") or "")):
         items, label = lookup_parts(cl["part"], None if cl["want_list"] else 40)
         if items:
             # _MD_TABLE
@@ -435,6 +505,20 @@ def gather(cl):
     # ── 按名字问（有品牌/型号词）──
     elif cl["brand"]:
         hit = lookup_by_name(cl["brand"], 40)
+        # 🔴 2026-12-01：**品牌 + 继承来的配件 → 缩小到带该配件的机型**。
+        #    实测 11-30 16:05：
+        #      「查看全部的联想电脑，详细数据也列出来」→ 联想 40 台 ✓
+        #      「我要看他们的详细数据」→ 还是那 40 台，但用户想看的
+        #        是这些机器**具体配什么显卡**（上一轮就在问显卡）。
+        #    这里只按数据筛，不改写模型输出。
+        _pkw = {"gpu": r"rtx|gtx|rx\s*\d|radeon|geforce|arc|核显|集显|独显"}
+        if cl.get("_partInh") and cl["part"] in _pkw:
+            _sub = [o for o in hit
+                    if re.search(_pkw[cl["part"]],
+                                 ((o.get("spec") or "")
+                                  + str(o.get("gpuModel") or "")).lower())]
+            if _sub:
+                hit = _sub
         if cl["budget"]:
             hit = [o for o in hit if (o.get("price") or 9e9) <= cl["budget"]]
         hit = [o for o in hit if not banned(o, cl["exclude"])]
@@ -462,8 +546,45 @@ def gather(cl):
             if len(hit) > max_rows:
                 blocks.append("...还有 %d 台" % (len(hit) - max_rows))
 
+    # ── 继承来的配件 → 上一轮那批机型（「他们的详细数据」）──
+    #    B 序列走这里：上一轮「库里机型的显卡配置有哪些」只给了分布，
+    #    这轮「他们的详细数据」= 要看这些机型各自配什么显卡。
+    elif cl["part"] and cl.get("_partInh"):
+        if cl["part"] == "gpu":
+            hit = [o for o in pool if norm_gpu(o.get("gpuModel"))]
+        else:
+            hit = list(pool)
+        if cl["cat"] and cl["cat"] != "laptop":
+            hit = [o for o in hit if (o.get("cat") or "") == cl["cat"]]
+        if cl["budget"]:
+            hit = [o for o in hit if (o.get("price") or 9e9) <= cl["budget"]]
+        hit = [o for o in hit if not banned(o, cl["exclude"])]
+        hit.sort(key=lambda o: o.get("price") or 9e9)
+        if hit:
+            blocks.append("## 带%s的机型（%d 台，接着上一轮）"
+                          % (PART_WORDS[cl["part"]][0], len(hit)))
+            blocks.append("| 机型 | 到手价 | 配置 |")
+            blocks.append("|---|---|---|")
+            for o in hit[:max_rows]:
+                nm = (o.get("name") or "").replace("|", "/")
+                u = o.get("url") or ""
+                pr = o.get("price")
+                sp = (o.get("spec") or "")[:44].replace("|", "/")
+                cell = "[%s](%s)" % (nm, u) if u else nm
+                ln = "| %s | %s | %s |" % (
+                    cell, ("¥%g" % pr) if pr else "-", sp or "-")
+                blocks.append(ln)
+                rows.append(ln)
+            if len(hit) > max_rows:
+                blocks.append("...还有 %d 台" % (len(hit) - max_rows))
+
     # ── 按品类/预算问 ──
-    elif cl["cat"] or cl["budget"]:
+    # 🔴 2026-12-01：`cat=="laptop"` 是全池，没有筛选意义。
+    #    用户这轮明确点了配件（「所有的显卡配置有哪些」+ 笔记本）时，
+    #    不能让泛称品类抢走分支 —— 否则 227 台机型全列，把他要的
+    #    显卡分布挤掉了（实测回归）。这种情况交给下面的「问统计」。
+    elif (cl["cat"] and not (cl["cat"] == "laptop" and cl["part"])) \
+            or cl["budget"]:
         cand = idx["cat"].get(cl["cat"], pool) if cl["cat"] else pool
         if cl["budget"]:
             cand = [o for o in cand if (o.get("price") or 9e9) <= cl["budget"]]
@@ -672,6 +793,19 @@ def _clean_urls(text):
     """
     if not text or "http" not in text:
         return text
+
+    # 🔴 2026-12-01：**先剪掉被截断的残链**。
+    #    生成有 num_predict 上限（推荐类 180 token），实测会正好卡在
+    #    URL 中间停下：
+    #      「- 联想[小新 Air 14](https://item.jd.com/100389788454.html)
+    #        ¥4999 [https://item.jd.com」   ← 断在这里
+    #    残链既点不了、又不像话，比不给链接更糟。
+    #    这里只删「没有闭合的尾巴」，不改模型说过的完整句子。
+    text = re.sub(r"\[[^\]\n]*\]\(https?://[^)\s]*$", "", text)
+    text = re.sub(r"\[https?://[^\]\s]*$", "", text)
+    text = re.sub(r"(?<!\()https?://\S*$", "", text)
+    text = text.rstrip()
+
     _URL_WHITELIST = _url_whitelist()
     if not _URL_WHITELIST:
         return text
@@ -750,6 +884,11 @@ def answer(user_text, known=None, asked=None, last_stage=None,
         for k in ("budget", "cat"):
             if cl[k]:
                 nk[k] = cl[k]
+        # 同 answer() 普通分支：brand / part 不存，下一轮就接不上指代
+        if cl["brand"]:
+            nk["brand"] = cl["brand"]
+        if cl["part"]:
+            nk["part"] = cl["part"]
         if cl["exclude"]:
             nk["_exclude"] = cl["exclude"]
         return {
@@ -790,6 +929,14 @@ def answer(user_text, known=None, asked=None, last_stage=None,
         nk["budget"] = cl["budget"]
     if cl["cat"]:
         nk["cat"] = cl["cat"]
+    # 🔴 2026-12-01：**brand / part 也要回写槽位**。
+    #    原来只回写 budget/cat/exclude/topic，brand 和 part 查完就丢。
+    #    → 下一轮「他们的详细数据」没有任何指代可继承，数据块退回「库概况」。
+    #    extract() 里已经有继承逻辑，但源头没存，继承永远是空。
+    if cl["brand"]:
+        nk["brand"] = cl["brand"]
+    if cl["part"]:
+        nk["part"] = cl["part"]
     if cl["exclude"]:
         nk["_exclude"] = cl["exclude"]
     if cl["topic"]:
