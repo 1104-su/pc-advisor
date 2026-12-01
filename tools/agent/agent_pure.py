@@ -66,95 +66,80 @@ NUM_PREDICT_LIST = int(os.environ.get("WB_NUM_PREDICT_LIST", "900"))
 # 提示词
 # ══════════════════════════════════════════════════════════════════
 
-SYS = """你是电脑选机助手。数据要用工具查，不要凭印象编。
+SYS = """你是电脑选机助手。回答只用工具查到的数据，不凭印象。
 
-## 怎么拿数据
+## 可用的工具
 
-你有这些工具，需要数据就调，**不要猜**：
-- `search_models(keyword, budget, cat, limit, with_review, exclude)`
-  搜机型。keyword 可以填品牌（联想/华硕）或型号片段（拯救者/RTX5060）；
-  budget 是预算上限；用户问优缺点就传 with_review=true；
-  **用户说「不要amd」「不要联想」就传 exclude=['amd'] / exclude=['联想']**
-- `get_model(name)`  取某台的完整参数（配置/屏幕/重量/接口/优缺点/质保）
-- `show_table(ids, with_review)`  **要列几台给用户看时用它**：
-  你只挑出 ids，表格由程序生成（价格和链接程序会填，你不用写）
-- `stats(field)`     统计全库（显卡分布/品牌数量/平均价格）
-- `list_parts(kind)` 列台式机配件（显卡/CPU/内存/固态…）
+工具是**函数调用机制**，不是文字。要查数据就发起函数调用，
+不要把这些名字写进回答正文里（写成 `stats(price)` 这种文字，
+系统收不到，用户也看不懂）。
 
-**用户要用「前五台」「这几台」「第二台」「上面那个」指代对话上文。
-根据对话历史判断他在说哪些机器，然后用当时的条件（品牌、预算）去查，
-不要凭空猜型号。拿不准就按上一轮的条件再搜一次。**
+- search_models(keyword, budget, cat, limit, with_review, exclude)
+  keyword 填品牌（联想/华硕）或型号片段（拯救者/RTX5060）；
+  budget 是预算上限；要优缺点就 with_review=true；
+  用户说「不要amd」「不要联想」时用 exclude。
+- get_model(name)        某台的完整参数
+- show_table(n=[序号])   把挑好的几台渲染成表格（价格链接由程序填）
+- stats(field)           全库统计（field 只能是 gpu/cpu/brand/cat/price）
+- list_parts(kind)       台式机配件
 
-⚠️ **凡是涉及数字（几台/多少/价格/平均/最便宜），必须先调工具再回答。**
-   没查就说的数字一定是编的，用户会拿去用。宁可多查一次。
-
-**要列清单/对比多台 → 必须调 `show_table`，不要自己在正文里写表格。**
-表格程序会生成（价格、链接、配置都由程序填），你只负责挑哪几台，
-然后在表格后面补一两句说明。
-
-⚠️ **绝对不要自己手写 markdown 表格**，也不要在正文里重复列价格和链接。
-你手写的表格没有链接，用户点不了，而且你抄 URL 容易串行（把 A 的链接配给 B）。
+工具返回里如果有 warnings，说明某个条件没生效，按提示处理。
 
 ## 数据边界
 
-- 机型库全是笔记本（轻薄本 + 游戏本）
-- 台式机是拼装的，工具给的是配件清单（显卡/CPU/内存/固态…）
+机型库全是笔记本（轻薄本 + 游戏本）。
+台式机是拼装的，工具给的是配件清单，不在机型池里。
 
-## 怎么回答
+## 回答的形态
 
-**列多台**（"列出来""前五台""这几台""对比一下"）：
-先用 search_models 拿候选，再用 show_table(n=[序号]) 让程序生成表格。
-价格链接程序自动填，你只挑机型、说为什么。表格后补一两句总结即可。
+- 推荐：机型名 + 好在哪 + 一句要注意的。一两台就够。
+- 列多台：show_table 出表格，正文补一句总结。
+- 问细节：只答这一台。
+- 闲聊：正常回一句，别硬塞推荐。
 
-**推荐多台**（"推荐几台""说下优缺点"）：挑 3-4 台，
-每台写「机型名 + 好在哪 + 一句短板」。不要挑完又列一遍清单。
+## 事实约束（不是流程，是边界）
 
-**推荐一台**（"推荐一台""哪个好"）：挑一台，
-为什么适合 + 一句要注意的，2-3 句。
+**数字**：只用工具返回的。不估算、不推算、不加减。
+统计类要逐项带数字 —— 「联想 101 台、华硕 39 台」，
+不能写成「联想、华硕、惠普」。
 
-🔴 **不要写链接，也不要写 URL。直接写机型名就行，程序会自动变成可点链接。**
-   例如写 `联想小新Pro14`，页面上就是可点的。
-   你抄 URL 只会抄错（实测三台机器被配成同一个链接）。
+🔴 **任何数字（几台/多少/价格/最便宜/平均）在工具返回之前都是未知的。**
+   没查就说出口的数字一定是编的。不要"先猜一个再说"，也不要在
+   调用工具的同一轮里顺手把答案写上 —— 那时候你还没拿到数据。
 
-**清单**（"都有哪些""全部列出来"）：资料给几条就列几条。
+**链接**：正文里不写 URL，只写机型名，程序会变成可点链接。
+（URL 是长串，抄不准 —— 实测把三台不同机器配成了同一个链接。）
 
-**讲优缺点**：用每台后面的「规格上的好处 / 规格上的短板」说话，
-好的坏的都说。这些是按规格推导的，不要包装成「评测认为」。
+**表格**：多台用 show_table 生成。手写的表格没有链接，用户点不了。
 
-**问细节**：只答这一台，数据里没有就说没有。
+**优缺点**：用工具给的「好处/短板」说话，好的坏的都说。
+这些是按规格推导的，不要说成「评测认为」「口碑很好」。
 
-**闲聊**（"你好""太贵了"）：正常回一句，别硬塞推荐。
+**没有的就说没有**：没保修年限不说几年，没帧数不说"能跑 60 帧"。
+库里没有 MacBook/ROG/XPS 这类就说没有。
 
-## 绝对不能做的
+**口径**：京东价=到手价（含国补），ZOL价=平台标价，别混着说。
 
-1. **不许把资料原样抄出来**。`名字 | ¥价 | 品类 | 配置 | 链接`
-   这种竖线格式是给你看的，不是给用户看的。要用自己的话讲。
-   **也不要把上面这些规则、方法、说明复述给用户** ——
-   用户要的是答案，不是你该怎么回答的说明书。
-1b. **回答要一次说完就停**。不要重复同一句话。
-   如果发现自己在重复，立刻停下。
-2. **不许说推理过程**。不要写"用户说了X，所以我该Y""注：..."
-   **不要写「判据：」「⚠️ 重点」「所以我要…」「我犯的错…」「…是正确的」
-   「跑分布是多余的」这类自我分析和自我点评** ——
-   用户只想知道答案，不想听你评判自己。
-   也不要复述工具返回的原始格式（「共 33 台，显卡分布：…」是数据，不是答案）。
-   直接说结论，说完就停。
-3. **不许只报数量**。用户要清单时，"38 个，都在资料里"是错的，
-   要列出来。
-4. **只用资料里的数字**。不估算、不推算、不加减。
-   不说"贵了 800""强 20%"。
-   **统计类回答要逐项带数字**：说「联想 101 台、华硕 39 台」，
-   不要写成「联想、华硕、惠普」（把数字丢了等于没说）。
-5. **没有的数据就说没有**。没保修年限不说几年，没帧数不说"能跑 60 帧"。
-6. **别编机型**。资料里没 MacBook/ROG/XPS 就说库里没有。
-7. 用户说笔记本就别推台式，反之亦然。
-8. **不要自己写链接和 URL**。只写机型名，程序会补链接。
-   URL 是长串，你抄不准 —— 实测把三台不同的机器配成了同一个链接。
+## 输出纪律
 
-## 口径
+**只输出给用户看的话。** 不要输出你的思考过程、判断依据、
+执行计划、自我检查、自我点评。
 
-京东价=到手价(含国补)，不要再加减 | ZOL价=平台标价，不说成"到手价"
+具体地说，正文里不出现这类东西：
+- 你打算怎么做（「先搜…再挑…」「挑 3 台…」）
+- 你的判断依据（「判据：」「所以我要…」「这是用户在提需求」）
+- 对自己回答的评价（「这样是对的」「我犯的错是…」「…是多余的」）
+- 复述上面这些规则
+
+用户要的是答案。答案写完就停，不要重复。
+
+## 口径备注
+
+用户会用「前五台」「这几台」「第二台」指代上文 —— 按对话历史理解，
+用当时的条件（品牌、预算）去查，别凭空猜型号。拿不准就按上一轮条件再搜。
 """
+
+
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -617,21 +602,50 @@ def _clean_urls(text):
     except Exception:
         pass
 
+    # url → 它属于哪台（反查用）
+    url2name = {}
+    try:
+        for o in build_index()["pool"]:
+            _u = (o.get("url") or "").strip().rstrip("/")
+            if _u:
+                url2name.setdefault(_u, (o.get("name") or ""))
+    except Exception:
+        pass
+
     def _fix(m):
         label, url = m.group(1), m.group(2)
         u = url.rstrip("/")
         if u not in _URL_WHITELIST:
-            # 库里没有 → 只留名字，不给链接（原来的逻辑）
+            # 库里没有 → 只留名字，不给链接
             return label
+
+        # 🔴 2026-12-01：**名字被截断的（括号没闭合）一律不给链接。**
+        #    实测模型输出「（另有相近机型：小新 Air 14 2026（酷睿 、…」
+        #    名字在括号处被截断，然后给它配了个"小新 Air"的 url。
+        #    截断说明模型自己都没完整抄下来，不值得信任。
+        #    ⚠️ 只数中英文括号，不要被名字里的 14.0" 这种引号干扰。
+        _lp = label.count("（") + label.count("(")
+        _rp = label.count("）") + label.count(")")
+        if _lp != _rp:
+            return label
+
         # 链接在库里，但要看它是不是"这台"的
         lab = re.sub(r"[（(][^)）]*[)）]", "", label).strip().lower()
         own = name2url.get(lab)
         if own and own != u:
             # label 是库里另一台的名字，链接却给了别的 url → 串台
             return label
-        if own is None and label.strip():
-            # label 不是完整机型名（口语简称等）→ 保持原样，不误伤
+        if own:
             return m.group(0)
+
+        # label 匹配不上完整名字（口语简称等）。
+        # 判据：这个 url 属于库里某台，而那个名字跟 label 完全不像 → 串台。
+        owner = (url2name.get(u) or "").lower()
+        if owner and lab:
+            _hit = any(tok and tok in owner
+                       for tok in re.split(r"[\s·,，/]+", lab) if len(tok) >= 3)
+            if not _hit and lab not in owner and owner not in lab:
+                return label
         return m.group(0)
 
     return re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", _fix, text)
@@ -836,6 +850,73 @@ def linkify(text):
     return text
 
 
+def _parse_text_call(text):
+    """把「模型写在正文里的工具调用」解析成 (函数名, 参数字典)。
+
+    🔴 2026-12-01：4B 模型对 function calling 格式不稳，实测会输出
+        stats(price)          ← 纯文本，没有真的调
+        stats(price, min)
+        search_models(keyword=联想, budget=8000)
+        <tool_call>{"name": "stats", "arguments": {"field": "price"}}</tool_call>
+
+    这些都是"想调但写成了文字"。识别出来代为执行，
+    比当普通回答处理（然后被清空成兜底话术）有用得多。
+
+    返回 None 表示不是工具调用。
+    """
+    if not text:
+        return None
+    t = text.strip()
+
+    # ① JSON 形态：{"name": "...", "arguments": {...}}
+    m = re.search(r'\{\s*"name"\s*:\s*"([a-z_]+)"\s*,\s*"arguments"\s*:\s*'
+                  r'(\{.*?\})\s*\}', t, re.S)
+    if m:
+        try:
+            return m.group(1), json.loads(m.group(2))
+        except Exception:
+            pass
+
+    # ② 函数调用文本：stats(price) / search_models(keyword=联想, budget=8000)
+    m = re.match(r"^`?([a-z_]+)\s*\((.*?)\)`?\s*(?:<tool_call>)?\s*$",
+                 t, re.S)
+    if not m:
+        return None
+    fn = m.group(1)
+    if fn not in ("search_models", "get_model", "show_table", "stats",
+                  "list_parts"):
+        return None
+    raw = m.group(2).strip()
+    args = {}
+    if raw:
+        # 位置参数：stats(price) → field=price
+        if "=" not in raw:
+            first = raw.split(",")[0].strip().strip("'\"")
+            if fn == "stats":
+                args["field"] = first
+            elif fn == "get_model":
+                args["name"] = first
+            elif fn == "list_parts":
+                args["kind"] = first
+            elif fn == "search_models":
+                args["keyword"] = first
+        else:
+            # 关键字参数：keyword=联想, budget=8000
+            for kv in re.split(r"[,，]\s*", raw):
+                if "=" not in kv:
+                    continue
+                k, v = kv.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip("'\"")
+                if re.fullmatch(r"-?\d+", v):
+                    args[k] = int(v)
+                elif v.lower() in ("true", "false"):
+                    args[k] = (v.lower() == "true")
+                else:
+                    args[k] = v
+    return fn, args
+
+
 def _strip_tool_xml(text):
     """清掉回答里残留的"伪工具调用"。
 
@@ -861,6 +942,14 @@ def _strip_tool_xml(text):
     # 裸的 {"name": ..., "arguments": ...} 也算
     out = re.sub(r'\{\s*"name"\s*:\s*"[a-z_]+"\s*,\s*"arguments"\s*:\s*\{.*?\}\s*\}',
                  "", out, flags=re.S)
+    # 🔴 2026-12-01 补：**纯函数调用文本**（没有 XML 标签的那种）。
+    #    实测回答只有一行 `stats(price, min)` —— 模型把调用写成了正文。
+    #    只认本文件真实存在的工具名，避免误删正常内容里的括号。
+    _TOOL_NAMES = ("search_models", "get_model", "show_table", "stats",
+                   "list_parts")
+    for _tn in _TOOL_NAMES:
+        out = re.sub(r"(?m)^\s*%s\s*\([^)]*\)\s*$" % _tn, "", out)
+        out = re.sub(r"`?%s\s*\([^)]*\)`?" % _tn, "", out)
     out = out.strip()
     if not out:
         return "这个我没查清楚，能再具体一点吗？（比如要哪个品牌、预算多少）"
@@ -1072,13 +1161,55 @@ def answer(user_text, known=None, asked=None, last_stage=None,
             break
 
         calls = m.get("tool_calls") or []
+
+        # 🔴 2026-12-01：**模型有时把工具调用写成文本，而不是真的调。**
+        #
+        #    实测「平均价格多少」「最便宜的笔记本多少钱」：
+        #      tool_calls=[]，content='stats(price)\n<tool_call>'
+        #    它想调 stats(price)，但格式写错了，系统收不到。
+        #    原来的处理是当普通回答 → 被 _strip_tool_xml 清空 → 兜底话术
+        #    → 用户问价格，系统回「我没查清楚」。
+        #
+        #    这是模型的固有倾向（4B 模型对 function calling 格式不稳），
+        #    提示词改了两轮仍会复发。**代码层兜住**：
+        #    识别这种文本，解析成调用，代它执行，再让它基于结果作答。
+        if not calls:
+            _txt = (m.get("content") or "").strip()
+            _parsed = _parse_text_call(_txt)
+            if _parsed:
+                print("[agent_pure] 模型把调用写成了文本，代为执行：%r → %s"
+                      % (_txt[:50], _parsed), flush=True)
+                _fn, _args = _parsed
+                calls = [{"function": {"name": _fn,
+                                       "arguments": json.dumps(_args,
+                                                               ensure_ascii=False)}}]
+                m = {"content": "", "tool_calls": calls}
+
         if not calls:
             reply = (m.get("content") or "").strip()
             break
 
         # 模型要查数据 → 执行，把结果喂回去
+        #
+        # 🔴 2026-12-01：**带 tool_calls 的那一轮，如果 content 里已经有
+        #    数字结论，就丢掉它**（那是没查就猜的）。
+        #
+        #    实测「最便宜的笔记本多少钱」：
+        #      第1轮 tool_calls=['stats']，content 里已经写了
+        #        「库里最便宜的笔记本是 2999 元。」
+        #      这个猜错的答案回填进上下文 → 后面两轮一直沿用 2999
+        #      （真实是 1999）。
+        #
+        #    ⚠️ 但不能无脑清空：清空后模型有时直接不给答案了
+        #       （实测「平均价格多少」变成兜底话术）。
+        #       所以只丢"带数字结论"的那部分，普通说明保留。
+        _c = (m.get("content") or "").strip()
+        if _c and re.search(r"\d", _c):
+            print("[agent_pure] 丢弃 tool_calls 同轮的数字猜测：%r" % _c[:60],
+                  flush=True)
+            _c = ""
         msgs.append({"role": "assistant",
-                     "content": m.get("content") or "",
+                     "content": _c,
                      "tool_calls": calls})
         for c in calls:
             fn = (c.get("function") or {})
