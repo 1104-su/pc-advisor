@@ -107,13 +107,14 @@ SYS = """你是电脑选机助手。数据要用工具查，不要凭印象编�
 价格链接程序自动填，你只挑机型、说为什么。表格后补一两句总结即可。
 
 **推荐多台**（"推荐几台""说下优缺点"）：挑 3-4 台，
-每台写 `[机型名](url)` + 好在哪 + 一句短板。不要挑完又列一遍清单。
+每台写「机型名 + 好在哪 + 一句短板」。不要挑完又列一遍清单。
 
-**推荐一台**（"推荐一台""哪个好"）：挑一台，`[机型名](url)` +
+**推荐一台**（"推荐一台""哪个好"）：挑一台，
 为什么适合 + 一句要注意的，2-3 句。
 
-⚠️ 凡是提到的机型，每一台都要写成 `[名字](url)`。
-不要在后面再贴一次裸地址（页面上会出现两个重复链接）。
+🔴 **不要写链接，也不要写 URL。直接写机型名就行，程序会自动变成可点链接。**
+   例如写 `联想小新Pro14`，页面上就是可点的。
+   你抄 URL 只会抄错（实测三台机器被配成同一个链接）。
 
 **清单**（"都有哪些""全部列出来"）：资料给几条就列几条。
 
@@ -147,8 +148,8 @@ SYS = """你是电脑选机助手。数据要用工具查，不要凭印象编�
 5. **没有的数据就说没有**。没保修年限不说几年，没帧数不说"能跑 60 帧"。
 6. **别编机型**。资料里没 MacBook/ROG/XPS 就说库里没有。
 7. 用户说笔记本就别推台式，反之亦然。
-8. **所有链接必须写成 [名字](url) 格式**，不许直接贴裸 url。
-   裸 url 在页面上点不了。**包括你自己写的表格里的链接也要用这个格式**。
+8. **不要自己写链接和 URL**。只写机型名，程序会补链接。
+   URL 是长串，你抄不准 —— 实测把三台不同的机器配成了同一个链接。
 
 ## 口径
 
@@ -270,6 +271,70 @@ def build_index():
                      "cat": cat, "byname": byname, "auto": {}})
         _IDX["ready"] = True
     return _IDX
+
+
+def display_name(o):
+    """机型 → 给人看的规整名字（带触控标记，必要时补尺寸）。
+
+    🔴 2026-12-01 用户反馈：
+       「荣耀MagicBook Pro 这个不应该后面跟个数字，比如magicbook14或者15那种？」
+
+       库里两台 14.6 寸 MagicBook Pro，配置几乎一样，名字却看不出区别：
+          zol-2168160  ¥7099  触控=true   荣耀MagicBook Pro（U5-225H/32G/.../14.6"）
+          zol-2121879  ¥6299  触控=false  荣耀MagicBook Pro（U5-225H/32G/.../14.6"/¥6299）
+
+        注意第二台把价格写进了**括号里面**，用户看到就是一台更便宜的
+        同名机器，完全不知道差在触控。
+
+    修法：**不改数据文件**（链接是用户逐条发的），显示层做三件事：
+      ① 删掉括号内的价格段（`/¥6299`）
+      ② 补「触控版」标记 —— 这是同型号不同版本最关键的差异
+      ③ 名字里没有尺寸时才从 spec 补，已有就不动（避免「16 2026 16」）
+
+    ⚠️ 展示层加工，不改 o["name"]，不影响匹配逻辑。
+    """
+    raw = (o.get("name") or "").strip()
+    if not raw:
+        return raw
+
+    base = raw
+    # ① 删掉括号内的价格段：  /¥6299   /京东/¥8455   （可能在 ）之前）
+    base = re.sub(r"[\/／]\s*¥\s*\d[\d.]*\s*(?=[)）])", "", base)
+    # 行尾的价格段（括号外）
+    base = re.sub(r"\s*[\/／]\s*(?:京东|淘宝|天猫)?\s*¥?\s*\d[\d.]*\s*$",
+                  "", base)
+    # 收拾残留的「/」尾巴
+    base = re.sub(r"\s*[\/／]\s*(?=[)）])", "", base)
+    base = re.sub(r"\s*[\/／]\s*$", "", base).strip()
+
+    # ② 触控标记
+    touch = " 触控版" if o.get("touchScreen") else ""
+
+    # ③ 名字里已有尺寸？有就只补触控
+    #    ⚠️ 三种写法都算「已写尺寸」：
+    #       「… 14.6"」  「… 14.6 寸」  「… Pro 16 2026」（独立两位数 = 尺寸）
+    #    最后一条是踩出来的：「荣耀 MagicBook Pro 16 2026」原本就写了 16，
+    #    我却又从 spec 补了个 16，变成「16 2026 16」。
+    has_size = bool(
+        re.search(r"\d{1,2}(?:\.\d)?\s*(?:寸|[\"\u201d])", base)
+        or re.search(r"(?:^|[\s（(])(1[3-8])(?:\s|$|[（(]|\d{4})", base))
+
+    def _insert(mid):
+        """把 mid 插在型号名后、括号前。"""
+        mm = re.match(r"^([^（(]+?)(\s*[（(].*)?$", base)
+        if mm:
+            return ("%s%s%s" % (mm.group(1).rstrip(), mid,
+                                mm.group(2) or "")).strip()
+        return (base + mid).strip()
+
+    if has_size:
+        return _insert(touch) if touch else base
+
+    m = re.search(r"(\d{1,2}(?:\.\d)?)\s*寸", str(o.get("spec") or ""))
+    size = (" " + m.group(1)) if m else ""
+    if not size and not touch:
+        return base
+    return _insert(size + touch)
 
 
 def fmt_offer(o, full=False):
@@ -526,12 +591,48 @@ def _clean_urls(text):
     if not _URL_WHITELIST:
         return text
 
+    # 🔴 2026-12-01：**链接必须真的属于它旁边那台机型。**
+    #
+    #    实测 22:06：模型推了三台
+    #      MateBook D 16 / MagicBook Pro / 小新 Pro
+    #    三条链接**全是同一个**（item.jd.com/100403249096.html）。
+    #    那个 url 确实在库里（是 MateBook D 16 的），
+    #    所以"白名单校验"放它过去了 —— 但它是**张冠李戴**，
+    #    用户点 MagicBook 的链接会打开 MateBook，比没有链接更糟。
+    #
+    #    判据：看链接前面的机型名，如果那个名字对应库里的某台，
+    #    而链接不是它的 url → 说明串台了，去掉链接只留名字。
+    by_url = {u: None for u in _URL_WHITELIST}
+    name2url = {}
+    try:
+        for o in build_index()["pool"]:
+            _n = (o.get("name") or "").strip()
+            _u = (o.get("url") or "").strip().rstrip("/")
+            if not (_n and _u):
+                continue
+            name2url[_n.lower()] = _u
+            _short = re.sub(r"[（(][^)）]*[)）]", "", _n).strip()
+            if len(_short) >= 4:
+                name2url.setdefault(_short.lower(), _u)
+    except Exception:
+        pass
+
     def _fix(m):
         label, url = m.group(1), m.group(2)
-        if url.rstrip("/") in _URL_WHITELIST:
+        u = url.rstrip("/")
+        if u not in _URL_WHITELIST:
+            # 库里没有 → 只留名字，不给链接（原来的逻辑）
+            return label
+        # 链接在库里，但要看它是不是"这台"的
+        lab = re.sub(r"[（(][^)）]*[)）]", "", label).strip().lower()
+        own = name2url.get(lab)
+        if own and own != u:
+            # label 是库里另一台的名字，链接却给了别的 url → 串台
+            return label
+        if own is None and label.strip():
+            # label 不是完整机型名（口语简称等）→ 保持原样，不误伤
             return m.group(0)
-        # 库里没有 → 只留名字，不给链接
-        return label
+        return m.group(0)
 
     return re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", _fix, text)
 
@@ -735,6 +836,37 @@ def linkify(text):
     return text
 
 
+def _strip_tool_xml(text):
+    """清掉回答里残留的"伪工具调用"。
+
+    🔴 2026-12-01 用户实测：回答末尾直接出现
+        <tool_call>
+        {"name": "search_models", "arguments": {"keyword": "宏碁", ...}}
+        </tool_call>
+       这是模型把函数调用**当文本写出来了**，用户完全看不懂。
+
+    触发条件：模型连续调了很多轮工具（查询多个品牌），
+    上下文里堆满 tool_calls 样板，最后一轮没给 tools，它就继续模仿。
+
+    处理：
+      · 整段 <tool_call>…</tool_call> 删掉
+      · 只有 JSON 没有标签的（{"name": "...", "arguments": ...}）也删
+      · 删完如果空了，给一句人话，不要让用户看到空白
+    """
+    if not text:
+        return text
+    out = re.sub(r"<tool_call>.*?</tool_call>", "", text, flags=re.S)
+    out = re.sub(r"<tool_call>.*$", "", out, flags=re.S)
+    out = re.sub(r"</tool_call>", "", out)
+    # 裸的 {"name": ..., "arguments": ...} 也算
+    out = re.sub(r'\{\s*"name"\s*:\s*"[a-z_]+"\s*,\s*"arguments"\s*:\s*\{.*?\}\s*\}',
+                 "", out, flags=re.S)
+    out = out.strip()
+    if not out:
+        return "这个我没查清楚，能再具体一点吗？（比如要哪个品牌、预算多少）"
+    return out
+
+
 def warmup():
     """预热：跑一次最短的模型调用，把模型加载进内存（省首次 7 秒）。
 
@@ -780,6 +912,68 @@ def _chat_tools(msgs, tools=None, npred=None):
     except Exception:
         pass
     return _msg
+
+
+def _short_spec(sp, limit=60):
+    """把 spec 压到 limit 字以内，**不能从词中间切断**。
+
+    🔴 2026-12-01 用户反馈：「… RTX5050 16 寸 2560×1600 180Hz 100% s」
+       这行字从中间断层分开了。
+
+       根因是 `str(spec)[:60]` 硬切字符：
+       完整 spec「… 2560×1600 IPS 300Hz 100% DCI-P3」68 字，
+       切到第 60 字正好落在「100」—— 后半截 `% DCI-P3` 没了。
+
+       修法：**从后往前找最近的"安全断点"**（空格 / · / 寸），
+       在断点处切开并补「…」。这样永远不会把一个词切成两半，
+       同时尽量保留内容（不用按 `·` 整段丢，那样 68 字只剩 22 字）。
+    """
+    sp = str(sp or "").strip()
+    if not sp or len(sp) <= limit:
+        return sp
+    cut = sp[:limit]
+    # 从后往前找安全断点：空格、中点、寸、冒号
+    for i in range(len(cut) - 1, int(limit * 0.45), -1):
+        if cut[i] in " ·、,：:":
+            return cut[:i].rstrip(" ·、,：:") + " …"
+    # 实在找不到断点（一整串没空格的型号名）→ 直接截，但别切在数字/百分号中间
+    if cut and cut[-1].isdigit():
+        j = len(cut) - 1
+        while j > 0 and cut[j].isdigit():
+            j -= 1
+        cut = cut[:j]
+    return cut.rstrip() + " …"
+
+
+def to_card(o):
+    """机型 → 前端卡片用的结构化数据。
+
+    🔴 2026-12-01 用户要求：
+       「结构化输出交给代码，模型不用做，模型负责挑选数据」
+
+    模型只挑「第几台」，这里把那些机型整理成前端能直接渲染的结构。
+    前端拿 cards 就能自己排版（卡片/列表/移动端都行），
+    不用去解析 markdown 表格 —— 这也是前端同事能只改前端的前提。
+
+    字段：
+      name   显示名（去掉名字里的价格尾巴；同型号不同版本带「触控版」标记）
+      price  到手价（数字，不含 ¥）
+      url    真实链接（**代码给的，不是模型编的**）
+      spec   配置摘要（安全截断，不会把「100% DCI-P3」切成「100」）
+      cat    品类中文名
+      pro/con 规格推导出的好处/短板（可能为空）
+    """
+    return {
+        "name": display_name(o),
+        "price": o.get("price"),
+        "url": o.get("url") or "",
+        "spec": _short_spec(o.get("spec"), 60),
+        "cat": CAT_CN.get(o.get("cat") or "", o.get("cat") or ""),
+        "pro": [str(x.get("text")) for x in (o.get("derivedNotes") or [])
+                if x.get("kind") == "pro" and x.get("text")][:4],
+        "con": [str(x.get("text")) for x in (o.get("derivedNotes") or [])
+                if x.get("kind") == "con" and x.get("text")][:4],
+    }
 
 
 def answer(user_text, known=None, asked=None, last_stage=None,
@@ -841,6 +1035,7 @@ def answer(user_text, known=None, asked=None, last_stage=None,
     # ── 工具调用循环 ──
     try:
         from pure_tools import TOOLS, TOOL_IMPL
+        import pure_tools as _TOOL_MOD
         # 🔴 把"这一轮属于哪个用户"告诉工具层。
         #    「前五台」是下一轮才问的，那时已经是新线程/新请求了，
         #    工具层要靠 uid 找回上一轮搜出来的那批机型。
@@ -864,6 +1059,7 @@ def answer(user_text, known=None, asked=None, last_stage=None,
     reply = ""
     used = []
     tables = []          # 模型调 show_table 时，代码渲染好的表格
+    cards = []           # 结构化卡片（给前端渲染，见 to_card）
     npred = NUM_PREDICT_LIST
     _rounds_done = 0
 
@@ -904,6 +1100,19 @@ def answer(user_text, known=None, asked=None, last_stage=None,
                 result = "没有这个工具：%s" % name
             used.append({"tool": name, "args": args})
 
+            # 🔴 收集结构化卡片给前端（用户要求：结构化输出由代码做）。
+            #    show_table 挑中的机型挂在工具层的 last_picked 上，
+            #    这里直接取 —— 不按名字反查池子，准且不会漏。
+            try:
+                if name == "show_table":
+                    for _o in (_TOOL_MOD.get_last_picked() or []):
+                        _c = to_card(_o)
+                        if _c["url"] and not any(c.get("url") == _c["url"]
+                                                 for c in cards):
+                            cards.append(_c)
+            except Exception:
+                pass
+
             # 🔴 show_table：表格由代码渲染，**直接给用户看**，不喂回模型。
             #    这样模型不用背 url、不用抄价格，也就不会抄错 ——
             #    用户要的正是「模型挑、代码排版」。
@@ -918,12 +1127,30 @@ def answer(user_text, known=None, asked=None, last_stage=None,
                              "tool_name": name})
         npred = NUM_PREDICT_LIST
     else:
-        # 轮数用完还没收敛 → 再要一次纯文本
+        # 轮数用完还没收敛 → 要一次纯文本总结
+        #
+        # 🔴 2026-12-01 用户反馈：最后一条回答直接吐出了
+        #      <tool_call>
+        #      {"name": "search_models", "arguments": {...}}
+        #      </tool_call>
+        #    根因：模型连查 4 个品牌，每轮都 tool_call，用完 4 轮后
+        #    上下文里全是 tool_calls 的样板，它继续模仿那个格式，
+        #    而这一轮没给它 tools，它就把调用**写成了文本**。
+        #
+        #    修法两道：
+        #      ① 明确告诉它"不要再调工具、直接用已有数据回答"
+        #      ② 出口再加一层 _strip_tool_xml 兜底（有的模型就是不听）
         try:
+            msgs.append({"role": "user", "content":
+                         "别再调用工具了。用上面已经查到的数据直接回答，"
+                         "用自然的句子说，不要输出任何函数调用。"})
             m = _chat_tools(msgs, tools=None, npred=NUM_PREDICT_LIST)
             reply = (m.get("content") or "").strip()
         except Exception as e:
             reply = "（模型调用失败：%s）" % str(e)[:80]
+
+    # 出口兜底：清掉任何残留的伪工具调用 XML
+    reply = _strip_tool_xml(reply)
 
     # 表格在前，模型的说明在后（用户先看到货，再看话）
     if tables:
@@ -988,6 +1215,7 @@ def answer(user_text, known=None, asked=None, last_stage=None,
         "outside_products": [], "untraceable_numbers": [],
         "fabricated_words": [], "direct": False,
         "tools_used": used,
+        "cards": cards,
         # 工具循环跑了几轮、发出几个工具（0 = 没给模型工具，正常应该等于 len(TOOLS)）
         "tool_rounds": _rounds_done,
         "tools_offered": len(TOOLS),

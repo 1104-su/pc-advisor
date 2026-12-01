@@ -92,6 +92,17 @@ def slim_result(r):
         out["tools_offered"] = r["tools_offered"]
     if r.get("tool_rounds") is not None:
         out["rounds"] = r["tool_rounds"]
+    # 🔴 2026-12-01：**把结构化卡片投影出去**（用户要求）。
+    #
+    #    背景：前端同事只能改前端，但原来这里只给一个 reply 字符串，
+    #    前端只能解析 markdown 表格，版式根本改不动 ——
+    #    因为 pure 版重构时把接口从"结构化数据"退化成了"一段文本"。
+    #
+    #    cards 里每台都有 name/price/url/spec/pro/con，
+    #    前端可以直接渲染成卡片、列表、移动端布局，不用管 markdown。
+    #    这些字段**全部由代码填**（模型只负责挑第几台）。
+    if r.get("cards"):
+        out["cards"] = r["cards"]
     # 🔴🔴 2026-11-27 修：**known 必须投影出去**。
     #    没投影的话前端拿不到累积状态，下一轮 POST 回来 known=null，
     #    多轮上下文全丢。实测序列：

@@ -69,6 +69,21 @@ def _set_last_items(items):
         cur["items"] = items
 
 
+def get_last_picked():
+    """本轮 show_table 挑中的机型（给 agent_pure 收集结构化 cards 用）。
+
+    ⚠️ 同样按 uid 存，不能是模块级全局 —— 两个用户同时聊会互相串。
+    """
+    with _STATE_LOCK:
+        return list((_STATE.get(_uid()) or {}).get("picked") or [])
+
+
+def _set_last_picked(items):
+    with _STATE_LOCK:
+        cur = _STATE.setdefault(_uid(), {})
+        cur["picked"] = list(items or [])
+
+
 # ══════════════════════════════════════════════════════════════════
 # 工具定义（给模型看的 schema）
 # ══════════════════════════════════════════════════════════════════
@@ -278,7 +293,20 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
     for i, o in enumerate(shown, 1):
         it = {"n": i, "name": o.get("name"), "price": o.get("price"),
               "cat": AP.CAT_CN.get(o.get("cat") or "", o.get("cat")),
-              "spec": str(o.get("spec") or "")[:60]}
+              "spec": str(o.get("spec") or "")[:60],
+              # 🔴 2026-12-01：**必须给 url。**
+              #    实测 22:06：用户问「要笔记本，预算6500」，模型推了
+              #    MateBook D 16 / MagicBook Pro / 小新 Pro 三台，
+              #    **三条链接全是同一个** item.jd.com/100403249096.html。
+              #
+              #    根因是我的设计漏洞：工具为了省 token 故意不发 url，
+              #    但提示词又要求"每台都要带链接" → 模型只能编，
+              #    于是把它记住的那一个链接套给了所有机型。
+              #    第三台「小新 Pro 酷睿Ultra 5 125H」更是库里根本没有的机型。
+              #
+              #    这不是模型的错 —— 需求矛盾：不给数据又要求输出。
+              #    url 是一条长字符串，但**它是事实，不能靠模型猜**。
+              "url": o.get("url") or ""}
         if with_review:
             dn = o.get("derivedNotes") or []
             it["pro"] = [str(x.get("text")) for x in dn
@@ -421,6 +449,12 @@ def t_show_table(n=None, ids=None, with_review=False):
     if not picked:
         return ("没匹配到机型。请先调 search_models 拿到候选，"
                 "再用 show_table(n=[序号]) 挑。")
+    # 🔴 2026-12-01：**把挑中的机型挂出来，给 agent_pure 收集成结构化 cards。**
+    #    用户要求「结构化输出交给代码，模型只负责挑选数据」。
+    #    模型挑的是"第几台"，代码这边既渲染表格、又产出结构化数据，
+    #    前端拿到 cards 就能自己排版（卡片/列表/移动端随便换），
+    #    不用去解析 markdown 表格。
+    _set_last_picked(picked)
     return "$$TABLE$$" + render_table_by_obj(picked, with_review=with_review)
 
 
@@ -510,10 +544,14 @@ def render_table_by_obj(picked, with_review=False):
 
 
 def _row(o, pro="", con=""):
-    nm = (o.get("name") or "").replace("|", "/")
+    # 🔴 2026-12-01：用 display_name，不用原始 name。
+    #    原始名字把价格写在括号里（「…/14.6"/¥6299」），
+    #    同型号不同版本（触控/非触控）看不出区别 —— 用户实测提出来的。
+    nm = AP.display_name(o).replace("|", "/")
     u = o.get("url") or ""
     pr = o.get("price")
-    sp = str(o.get("spec") or "")[:60].replace("|", "/")
+    # ⚠️ 不要用 [:60] 硬切（会把「100% DCI-P3」切成「100」）
+    sp = AP._short_spec(o.get("spec"), 60).replace("|", "/")
     cell = "[%s](%s)" % (nm, u) if u else nm
     prs = ("¥%g" % pr) if pr else "-"
     if pro or con:

@@ -65,8 +65,15 @@ _r = _json.loads(T.t_search_models(keyword="联想", budget=8000, limit=5))
 ck("有结果", _r.get("total", 0) > 0)
 ck("条数受 limit 限制", len(_r["items"]) <= 5, len(_r["items"]))
 ck("每台有名字和序号", all("name" in x and "n" in x for x in _r["items"]))
-ck("**不返回 url**（省 token，防抄错）",
-   all("url" not in x for x in _r["items"]))
+# 🔴 2026-12-01 改判：**url 必须返回**。
+#    原来这里断言"不返回 url"，理由是省 token、防抄错。
+#    实测代价：用户问「要笔记本，预算6500」，模型推了三台，
+#    **三条链接全是同一个** —— 因为工具不给 url，而提示词又要求带链接，
+#    模型只能编，把它记住的那一个套给了所有机型。
+#    不给数据又要求输出，是需求矛盾。url 是事实，必须由代码提供。
+ck("**返回 url**（链接是事实，不能让模型编）",
+   all(x.get("url") for x in _r["items"]),
+   "有 %d 台缺 url" % sum(1 for x in _r["items"] if not x.get("url")))
 # 有预算时按贴近预算排，不是给最便宜的
 _prices = [x["price"] for x in _r["items"] if x.get("price")]
 ck("有预算 → 贴近预算排（不是最便宜的）",
@@ -138,6 +145,23 @@ ck("list_parts 带链接", "http" in _p)
 
 print()
 print("=" * 80)
+print("四b、链接归属：串台的链接必须被拆掉")
+print("=" * 80)
+# 🔴 2026-12-01：模型会张冠李戴 —— 三台机器用同一个真实 url。
+#    那个 url 确实在库里，所以"白名单校验"放它过去了，
+#    但用户点 MagicBook 的链接会打开 MateBook，比没链接更糟。
+_MB = "https://item.jd.com/100403249096.html"          # MateBook D 16
+_MG = "https://detail.zol.com.cn/2168/2168160/param.shtml"  # MagicBook Pro
+_ok = AP._clean_urls("[华为 MateBook D 16（i5-13420H/16G/1T，店铺预装 Win 未激活）](%s)" % _MB)
+ck("配对正确时保留链接", "](http" in _ok, _ok[:50])
+_bad = AP._clean_urls('[荣耀MagicBook Pro（U5-225H/32G/Arc130TGPU/14.6")](%s)' % _MB)
+ck("串台（拿别的机器的 url）→ 拆掉链接",
+   "](http" not in _bad, _bad[:60])
+_good = AP._clean_urls('[荣耀MagicBook Pro（U5-225H/32G/Arc130TGPU/14.6")](%s)' % _MG)
+ck("自己的 url 要保留", "](http" in _good, _good[:50])
+
+print()
+print("=" * 80)
 print("五、链接加工：只修形态，不改模型的话")
 print("=" * 80)
 
@@ -148,6 +172,42 @@ ck("残链被剪掉", AP.linkify("清单 [名字](https://item.jd.com/100") == "
 ck("裸残链被剪掉", AP.linkify("清单 https://item.jd.com/100") == "清单")
 _n = "正常 [小新Pro14](%s) 一句话" % _U
 ck("正常链接不动", AP.linkify(_n) == _n)
+
+print()
+print("=" * 80)
+print("五b、结构化 cards：前端要的直接渲染数据")
+print("=" * 80)
+# 🔴 2026-12-01 用户要求：
+#    「能做到结构化输出就行，这些结构化输出交给代码就行，
+#      模型不用做，模型负责挑选数据」
+#    前端同事只能改前端，需要能直接渲染的数据而不是 markdown。
+T.set_session("cardtest")
+T.t_search_models(keyword="联想", budget=8000, limit=5)
+T.t_show_table(n=[1, 2])
+_pk = T.get_last_picked()
+ck("show_table 记住挑中的机型", len(_pk) == 2, "%d 台" % len(_pk))
+
+_c = AP.to_card(_pk[0])
+for _f in ("name", "price", "url", "spec", "cat", "pro", "con"):
+    ck("card 有字段 %s" % _f, _f in _c)
+ck("card.name 非空", bool(_c["name"]))
+ck("card.price 是数字", isinstance(_c["price"], (int, float)),
+   type(_c["price"]).__name__)
+ck("card.url 是真实链接", str(_c["url"]).startswith("http"), _c["url"][:40])
+ck("card.pro/con 是列表",
+   isinstance(_c["pro"], list) and isinstance(_c["con"], list))
+# spec 不能切半个词
+ck("card.spec 不切词（无半截百分号）",
+   not (("100" in _c["spec"]) and ("100%" not in _c["spec"])), _c["spec"][-20:])
+
+# 会话隔离：换 uid 拿不到别人的 picked
+T.set_session("cardtest2")
+ck("换 uid 后 picked 为空", not T.get_last_picked())
+T.set_session("cardtest")
+
+# url 必须各是各的（防串台）
+_uu = [AP.to_card(o)["url"] for o in _pk]
+ck("多台的 url 不重复", len(set(_uu)) == len(_uu), str(_uu))
 
 print()
 print("=" * 80)
