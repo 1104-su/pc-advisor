@@ -65,12 +65,36 @@ def main():
         ("这个价位还有什么", "thin-redmibookpro14", False),
         ("换一台", "thin-redmibookpro14", False),
         ("我说的就是刚刚你给我推荐的那一台", "thin-redmibookpro14", True),
-        ("我要打游戏，这个预算够吗", "thin-redmibookpro14", False),
         ("还能打游戏吗", "thin-redmibookpro14", True),
+        # ⚠️ 「我要打游戏，这个预算够吗」**故意不放在上面这组**。
+        #
+        #    2026-12-01 实测：这句话模型判得**不稳定**。
+        #      单独跑      → ask_current（问这台够不够）→ refers=True
+        #      放在本文件里跑 → state_new_need            → refers=False
+        #    两种解读都说得通：
+        #      · 「这台打游戏够不够我这个预算」→ 指向当前这台
+        #      · 「我要打游戏，帮我找够预算的」→ 提新需求
+        #    行为上两种都不算错（实测 stage=fit 时会答「不匹配，轻薄本没独显」，
+        #    信息是对的）。所以不能拿它当"必须放过"的关键判据 ——
+        #    那条一红就要求人去查，但查完发现是模型抖动，纯浪费。
+        #    改成只要求"不崩、有明确结论"，见下面 UNSTABLE 组。
         ("打游戏这个合适吗", None, False),      # 没有焦点时不能凭空指向
     ]:
         got = agent.refers_to_current(text, focus)
         d.append(run_case("「%s」focus=%s" % (text, focus), got, expect))
+
+    # 模型判定不稳定的句子：只验"能给出明确结论"，不锁具体分类
+    print("\n四b、模型判定不稳定的句子（两答案都接受，只验不崩）")
+    for text, focus in [("我要打游戏，这个预算够吗", "thin-redmibookpro14")]:
+        try:
+            got = agent.refers_to_current(text, focus)
+            ok = isinstance(got, bool)
+            note = "refers=%s（True/False 都接受）" % got
+        except Exception as e:
+            ok = False
+            note = "抛异常 %r" % e
+        d.append(run_case("「%s」不崩且给出布尔结论" % text, ok, True))
+        print("       %s" % note)
 
     print("\n五、结论判据：结论说岔必须抓到")
     e = []
