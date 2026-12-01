@@ -659,4 +659,15 @@ if __name__ == "__main__":
     print("日志       %s" % LOG_DIR)
     print("按 Ctrl+C 停止")
     print("=" * 56)
+    # _PURE_WARMUP
+    # 2026-12-01：纯模型版启动时预热一下，
+    # 省掉首次调用的 7 秒模型加载。
+    if os.environ.get("WB_MODE") == "pure":
+        try:
+            import agent_pure as _ap
+            _ap._build_index()
+            if _ap.warmup():
+                print("[server] 纯模型版已预热", flush=True)
+        except Exception as _e:
+            print("[server] 预热失败 %r" % _e, flush=True)
     ThreadingHTTPServer((host, PORT), H).serve_forever()

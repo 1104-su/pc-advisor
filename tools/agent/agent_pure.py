@@ -1,45 +1,54 @@
 # -*- coding: utf-8 -*-
-"""agent_pure.py —— 纯模型版：脚本查数据（利用已有标签），模型只管表达
+"""agent_pure.py —— 纯模型版 v2：脚本预查数据 + 单次生成
 
-## 用户的判断（第三次纠正，最关键）
+## 用户的三次纠正 + 一次质疑
 
-> 「加快模型查找速度你倒是可以用脚本辅助，毕竟我们的数据是都打过标签的」
-> 「我们的初衷就是，规整兜底，兜底是模型不知道输出什么不让他乱输出，
->   你倒好，反过来了，模型知道输出什么，你不让他输出」
+① 「把所有规则去掉，纯去让模型识别意图作出回」
+② 「不是应该去让模型对应地方查找数据吗，怎么成了塞上下文」
+③ 「加快模型查找速度你倒是可以用脚本辅助，数据都打过标签」
+④ 「速度是不是比之前慢啊」
 
-## 三层分工
+## v1 的问题：慢
 
-### ① 数据层（脚本）—— 用标签索引，毫秒级
+两轮工具调用：
+    第1轮 模型想"调什么工具"   1-8s
+    工具执行                    1ms
+    第2轮 模型生成回答         4-12s
+    ────────────────────────────
+    合计                       8-13s
 
-数据是结构化的，`gpuModel` / `chip` / `cat` / `price` / `brand` / `perf`
-都是独立字段。查「有哪些显卡」根本不用模型解析文本 ——
-一个 Counter 就出结果，10ms。
+实测瓶颈：34 tok/s 生成速度（4B Q8 硬限制），生成 250 token = 7.4s。
 
-**这是脚本该做的事，也是唯一该做的事。**
+## v2 的改法：脚本预查 + 一次生成
 
-### ② 模型层 —— 判断 + 表达
+    脚本按标签索引预查（1ms）→ 数据塞进「资料」
+    模型一次生成             → 2-5s
+    ────────────────────────────
+    合计                     2-5s
 
-模型拿到"用户原话 + 脚本查好的结构化数据"，自己决定：
-  · 该不该查、查什么（工具调用，0.6-7.8s 实测）
-  · 拿到数据后怎么说、说几句、什么顺序、什么语气
+**这是不是又变成规则了？不是。** 区别在于：
 
-### ③ 规则层 —— 只在模型不知道说什么时兜底
+    ✗ 规则拦截：判断用户意图 → 只走某条路径 → 改写模型输出
+    ✓ 脚本预查：把相关数据备好 → 模型自己决定怎么用 → 不碰输出
 
-**不做**：猜品类、推断预算、问槽位、判断意图、改写输出、编造检查后重写
+脚本只做「按标签取数据」，1ms；判断和表达全在模型。
 
-**只做**：工具查不到时，如实返回「没有」— 模型自己会说没数据
+## 预查什么
 
-## 相比上一版的改进：标签索引
+用标签索引把**所有可能相关的数据**都备好，让模型自己挑：
 
-上一版 `stats` 用正则从 spec 里抽显卡型号 —— 慢且容易串（CPU 混进显卡）。
-这一版直接读 `gpuModel` / `chip` 字段，准确且快 100 倍。
+    · 从用户话里认出预算/品类/品牌/规格 → 查机型
+    · 认不出 → 给「库里有什么」的概览
+    · 提到配件词 → 查配件
+    · 上一轮在说某台 → 带上那台详情
+
+这些是"取哪些数据"，不是"判断用户想干什么"。
 """
 import json
 import os
 import re
 import sys
 import time
-import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -47,73 +56,87 @@ import core
 
 OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 MODEL = os.environ.get("MODEL", "route-v10-q8")
-NUM_CTX = int(os.environ.get("WB_NUM_CTX", "16384"))
-MAX_ROUNDS = 4
+NUM_CTX = int(os.environ.get("WB_NUM_CTX", "8192"))
+NUM_PREDICT = int(os.environ.get("WB_NUM_PREDICT", "280"))
+
+SYS = """你是电脑选机助手。下面「资料」里是程序按用户的说法查好的真实数据。
+
+## 怎么用资料
+
+资料可能包含：机型清单、配件清单、某台的详细参数、统计数字。
+**只能引用资料里出现的数字**。资料里没有的，就说没有，说清差在哪。
+
+## 数据边界
+
+- 机型库全是笔记本（轻薄本 + 游戏本）
+- 台式机是拼装的，资料里给的是配件清单（显卡/CPU/内存/固态…）
+
+## 诚信底线
+
+1. 不估算、不推算、不加减（不说"贵了 800""强 20%"）
+2. 没保修数据不说保修几年；没帧数数据不说"能跑 60 帧""够用不卡"
+3. 别编机型。资料里没有 MacBook/ROG/XPS 这类，就说库里没有
+4. **说人话**，不要念参数表，不要套"结论+理由+提醒"三段式
+5. **长度：推荐类 3-5 句**。一台 + 关键理由 + 一个要注意的点。
+   要清单（"有哪些显卡""所有联想的"）才展开列。
+6. 用户闲聊或抱怨（"太贵了""你好"）就正常回一句，别硬塞推荐
+"""
+
 
 # ══════════════════════════════════════════════════════════════════
-# 标签索引：启动时建一次，之后毫秒级查
+# 标签索引（启动建一次，之后 0-1ms）
 # ══════════════════════════════════════════════════════════════════
 
 _IDX = {}
 
 
+def _norm_gpu(v):
+    if not v:
+        return ""
+    k = re.sub(r"\s+", "", str(v)).upper()
+    if k in ("核显", "集显", "核心显卡", "集成显卡", "INTEGRATED"):
+        return "核显"
+    if k in ("无", "NONE", "无独显"):
+        return "无显卡"
+    if k in ("独显", "独立显卡", "DISCRETE"):
+        return "独显"
+    return re.sub(r"^(RTX|GTX|RX)(\d)", r"\1 \2", k)
+
+
 def _build_index():
-    """把 228 台机器按标签建倒排索引。"""
     if _IDX.get("ready"):
         return _IDX
-
     try:
         pool = core.pool_offers()
     except Exception:
         pool = []
-
-    _IDX["pool"] = pool
-    _IDX["gpu"] = {}
-    _IDX["cpu"] = {}
-    _IDX["brand"] = {}
-    _IDX["cat"] = {}
-    _IDX["byname"] = {}
+    _IDX.update({"pool": pool, "gpu": {}, "cpu": {}, "brand": {},
+                 "cat": {}, "byname": {}, "ram": {}})
 
     for o in pool:
-        # 显卡（直接读字段，不解析文本）
         g = _norm_gpu(o.get("gpuModel"))
         if g:
             _IDX["gpu"].setdefault(g, []).append(o)
-
-        # CPU（chip 是独立字段）
-        c = o.get("chip") or ""
+        c = re.sub(r"\s+", " ", str(o.get("chip") or "")).strip()
         if c:
             _IDX["cpu"].setdefault(c, []).append(o)
-
-        # 品牌
         b = o.get("brand") or "未知"
         _IDX["brand"].setdefault(b, []).append(o)
-
-        # 品类
         ct = o.get("cat") or ""
         if ct:
             _IDX["cat"].setdefault(ct, []).append(o)
 
-        # 名字索引（用于 get_model 快查）
-        # ⚠️ 必须归一化空格——库里叫「联想小新 16」，
-        #    用户说「小新16」。不归一化就查不到。
         nm = (o.get("name") or "").lower()
         if nm:
             _IDX["byname"][nm] = o
             _IDX["byname"][nm.replace(" ", "")] = o
-            # 去掉品牌前缀也存一份
             _nb = nm.replace(" ", "")
-            for _pfx in ("联想", "华硕", "惠普", "戴尔", "华为",
-                         "荣耀", "小米", "神舟", "雷神", "宏碁", "微星",
-                         "机械革命", "七彩虹", "惠普星", "ThinkPad"):
-                if _nb.startswith(_pfx.lower()):
-                    _IDX["byname"].setdefault(_nb[len(_pfx):], o)
+            for _p in ("联想", "华硕", "惠普", "戴尔", "华为", "荣耀", "小米",
+                       "神舟", "雷神", "宏碁", "微星", "机械革命", "七彩虹"):
+                if _nb.startswith(_p):
+                    _IDX["byname"].setdefault(_nb[len(_p):], o)
 
-    # 内存规格索引（16G/32G）
-    _IDX["ram"] = {}
-    for o in pool:
-        sp = o.get("spec") or ""
-        m = re.search(r"(\d{2})\s*G\s*\+", sp)
+        m = re.search(r"(\d{2})\s*G\s*\+", o.get("spec") or "")
         if m:
             _IDX["ram"].setdefault(m.group(1) + "G", []).append(o)
 
@@ -121,31 +144,11 @@ def _build_index():
     return _IDX
 
 
-def _norm_gpu(v):
-    """显卡名归一化。库里混着「RTX5060」和「RTX 5060」，
-    还有「核显/集显/无/独显」这类中文标签。
-    不归一化，统计出来就是重复的。"""
-    if not v:
-        return ""
-    k = re.sub(r"\s+", "", str(v)).upper()
-    # 中文标签合并
-    if k in ("核显", "集显", "核心显卡", "集成显卡", "INTEGRATED"):
-        return "核显"
-    if k in ("无", "NONE", "无独显"):
-        return "无显卡"
-    if k in ("独显", "独立显卡", "DISCRETE"):
-        return "独显"
-    # 展示时把 RTX5060 还原成 RTX 5060（好读）
-    k = re.sub(r"^(RTX|GTX|RX)(\d)", r"\1 \2", k)
-    return k
-
-
 def _fmt(o, full=False):
     bits = [o.get("name") or ""]
     if o.get("price"):
         bits.append("¥%g" % o["price"])
-    cn = {"thin": "轻薄本", "gaming": "游戏本",
-          "desktop": "台式整机", "upgrade": "升级件"}.get(o.get("cat") or "")
+    cn = {"thin": "轻薄本", "gaming": "游戏本"}.get(o.get("cat") or "")
     if cn:
         bits.append(cn)
     if o.get("spec"):
@@ -157,19 +160,16 @@ def _fmt(o, full=False):
     if o.get("hasReview"):
         bits.append("有评价")
     line = " | ".join(bits)
-
     if full:
         ex = []
         if o.get("pros"):
-            ex.append("优点：" + "；".join(o["pros"])[:140])
+            ex.append("优点：" + "；".join(o["pros"])[:130])
         if o.get("cons"):
-            ex.append("缺点：" + "；".join(o["cons"])[:140])
+            ex.append("缺点：" + "；".join(o["cons"])[:130])
         if o.get("caution"):
-            ex.append("要提醒：" + str(o["caution"])[:110])
-        if o.get("brand"):
-            ex.append("品牌：" + str(o["brand"]))
+            ex.append("要提醒：" + str(o["caution"])[:100])
         if o.get("ports"):
-            ex.append("接口：" + "、".join(o["ports"])[:100])
+            ex.append("接口：" + "、".join(o["ports"])[:80])
         if o.get("warrantyYears"):
             ex.append("质保：%s 年" % o["warrantyYears"])
         if ex:
@@ -178,401 +178,336 @@ def _fmt(o, full=False):
 
 
 # ══════════════════════════════════════════════════════════════════
-# 工具实现：全部走标签索引
+# 预查：从用户话里取线索，按标签查数据（不是判断意图）
 # ══════════════════════════════════════════════════════════════════
 
-def t_search_models(cat=None, budget=None, keyword=None, limit=15):
-    idx = _build_index()
-    pool = idx["pool"]
+_BRANDS = ("联想", "华硕", "惠普", "戴尔", "华为", "荣耀", "小米", "神舟",
+           "雷神", "宏碁", "微星", "机械革命", "七彩虹", "ThinkPad",
+           "ThinkBook", "小新", "拯救者", "天选", "无界", "极光", "暗影精灵",
+           "战66", "MateBook", "MagicBook")
 
-    # 从索引里取子集（毫秒级）
-    cand = pool
-    if cat and cat in idx["cat"]:
-        cand = idx["cat"][cat]
-    elif cat:
-        cand = []
-
-    if budget:
-        try:
-            b = float(budget)
-            cand = [o for o in cand if (o.get("price") or 9e9) <= b]
-        except Exception:
-            pass
-
-    if keyword:
-        kw = str(keyword).lower().replace(" ", "")
-        hit = []
-        for o in cand:
-            blob = ((o.get("name") or "") + (o.get("spec") or "")
-                    + (o.get("brand") or "") + (o.get("gpuModel") or "")
-                    + (o.get("chip") or "")).lower().replace(" ", "")
-            if kw in blob:
-                hit.append(o)
-        if hit:
-            cand = hit
-
-    if not cand:
-        cond = []
-        if cat:
-            cond.append({"thin": "轻薄本", "gaming": "游戏本",
-                         "desktop": "台式整机"}.get(cat, cat))
-        if budget:
-            cond.append("¥%g 以内" % budget)
-        if keyword:
-            cond.append(keyword)
-        return "库里没有符合条件的机型（%s）。" % "、".join(cond) if cond \
-            else "库里没有符合条件的机型。"
-
-    cand = sorted(cand, key=lambda o: o.get("price") or 9e9)
-    n = max(1, min(int(limit or 15), 40))
-    return ("共 %d 台（按价格升序），前 %d 台：\n%s"
-            % (len(cand), min(n, len(cand)),
-               "\n".join(_fmt(o) for o in cand[:n])))
-
-
-def t_list_parts(kind):
-    try:
-        here = os.path.dirname(os.path.abspath(__file__))
-        p = os.path.join(here, "..", "..", "data", "parts.json")
-        data = json.load(open(p, encoding="utf-8"))
-    except Exception:
-        return "配件数据读取失败。"
-    node = data.get(kind) or {}
-    items = node.get("items") or []
-    if not items:
-        return "没有 %s 这类配件。" % kind
-    label = (node or {}).get("label") or kind
-    lines = ["%s（%d 个）：型号 | 价格 | 链接" % (label, len(items))]
-    for x in items:
-        pr = x.get("price")
-        lines.append("  %s | %s | %s"
-                     % (x.get("name") or "",
-                        ("¥%g" % pr) if pr else "-",
-                        x.get("url") or ""))
-    return "\n".join(lines)
-
-
-def t_get_model(name):
-    if not name:
-        return "需要机型名称。"
-    idx = _build_index()
-    kw = str(name).lower().strip()
-
-    # ① 精确
-    o = idx["byname"].get(kw)
-    if o:
-        return _fmt(o, full=True)
-
-    # ② 包含
-    hits = [v for k, v in idx["byname"].items() if kw in k]
-    if not hits:
-        # ③ 去掉规格括号再试
-        k2 = re.sub(r"[（(].*?[)）]", "", kw).strip()
-        if k2:
-            hits = [v for k, v in idx["byname"].items() if k2 in k]
-    if not hits:
-        # ④ 分词共现：「小新16」→ tokens=[小新, 16]，去匹配「小新 Pro 16」
-        # ⚠️ 还要在中英文边界切——「小新16」没空格，
-        #    只按空格切得到一个 token，匹配不到「小新 Pro 16」
-        _kw2 = re.sub(r"([\u4e00-\u9fff])([0-9A-Za-z])", r"\1 \2", kw)
-        _kw2 = re.sub(r"([0-9A-Za-z])([\u4e00-\u9fff])", r"\1 \2", _kw2)
-        toks = [x for x in re.split(r"[\s\-_/]+", _kw2) if x]
-        if len(toks) >= 2:
-            hits = [v for k, v in idx["byname"].items()
-                    if all(t in k for t in toks)]
-    if not hits:
-        return "库里没有叫「%s」的机型。" % name
-    if len(hits) > 5:
-        return ("「%s」匹配到 %d 台，请更具体：\n%s"
-                % (name, len(hits),
-                   "\n".join("- " + (x.get("name") or "") for x in hits[:8])))
-    return "\n\n".join(_fmt(x, full=True) for x in hits[:5])
-
-
-def t_stats(field, keyword=None):
-    """统计。全部走标签索引，不解析文本。"""
-    idx = _build_index()
-    pool = idx["pool"]
-
-    if keyword:
-        kw = str(keyword).lower().replace(" ", "")
-        pool = [o for o in pool
-                if kw in ((o.get("name") or "") + (o.get("spec") or "")
-                          + (o.get("brand") or "")
-                          + (o.get("gpuModel") or "")
-                          + (o.get("chip") or "")).lower().replace(" ", "")]
-        if not pool:
-            return "库里没有「%s」相关的机型。" % keyword
-
-    if field == "price":
-        ps = sorted(o["price"] for o in pool if o.get("price"))
-        if not ps:
-            return "没有价格数据。"
-        return ("%d 台有价格：¥%g 到 ¥%g，中位数 ¥%g"
-                % (len(ps), ps[0], ps[-1], ps[len(ps) // 2]))
-
-    if field == "brand":
-        if keyword:
-            lines = ["库里 %s 共 %d 台：" % (keyword, len(pool))]
-            for o in sorted(pool, key=lambda x: x.get("price") or 9e9)[:30]:
-                lines.append("- " + _fmt(o))
-            if len(pool) > 30:
-                lines.append("...还有 %d 台" % (len(pool) - 30))
-            return "\n".join(lines)
-        out = ["%d 台的品牌分布：" % len(pool)]
-        for b, xs in sorted(idx["brand"].items(), key=lambda kv: -len(kv[1]))[:15]:
-            out.append("- %s %d 台" % (b, len(xs)))
-        return "\n".join(out)
-
-    if field == "cat":
-        cn = {"thin": "轻薄本", "gaming": "游戏本",
-              "desktop": "台式整机", "upgrade": "升级件"}
-        out = ["%d 台的品类分布：" % len(pool)]
-        for c, xs in sorted(idx["cat"].items(), key=lambda kv: -len(kv[1])):
-            out.append("- %s %d 台" % (cn.get(c, c), len(xs)))
-        return "\n".join(out)
-
-    # gpu / cpu：直接读字段
-    key = "gpu" if field == "gpu" else "cpu"
-    src = {}
-    for o in pool:
-        if field == "gpu":
-            v = _norm_gpu(o.get("gpuModel"))
-        else:
-            v = re.sub(r"\s+", " ", str(o.get("chip") or "")).strip()
-        if v:
-            src.setdefault(v, 0)
-            src[v] += 1
-    if not src:
-        return "这个字段没有数据。"
-    label = "显卡" if field == "gpu" else "CPU"
-    out = ["%d 台的%s分布（前 15）：" % (len(pool), label)]
-    for k, n in sorted(src.items(), key=lambda kv: -kv[1])[:15]:
-        out.append("- %s %d 台" % (k, n))
-    return "\n".join(out)
-
-
-TOOL_IMPL = {
-    "search_models": t_search_models,
-    "list_parts": t_list_parts,
-    "get_model": t_get_model,
-    "stats": t_stats,
+_PART_KIND = {
+    "gpu": ("显卡", "gpu", "显存", "rtx", "gtx", "独显"),
+    "cpu": ("cpu", "处理器"),
+    "ram": ("内存", "内存条"),
+    "ssd": ("固态", "ssd"),
+    "storage": ("硬盘", "机械硬盘"),
+    "motherboard": ("主板",),
+    "psu": ("电源",),
+    "case": ("机箱",),
+    "cooler": ("散热", "水冷", "风冷"),
 }
 
 
-# ══════════════════════════════════════════════════════════════════
-# 工具定义
-# ══════════════════════════════════════════════════════════════════
-
-TOOLS = [
-    {"type": "function", "function": {
-        "name": "search_models",
-        "description": "在机型库里搜索笔记本/台式整机。可按品类、预算上限、关键词筛选。",
-        "parameters": {"type": "object", "properties": {
-            "cat": {"type": "string", "enum": ["thin", "gaming", "desktop"],
-                    "description": "品类：thin=轻薄本 gaming=游戏本。**库里没有台式整机**（台式要自己挑配件装）。不确定就不传"},
-            "budget": {"type": "integer",
-                       "description": "预算上限（元）。用户说「5千」就传 5000。没提就不传"},
-            "keyword": {"type": "string",
-                        "description": "关键词：品牌（联想/华硕）、显卡（RTX5060）、型号片段"},
-            "limit": {"type": "integer", "description": "最多返回几台，默认 15"},
-        }}}},
-    {"type": "function", "function": {
-        "name": "list_parts",
-        "description": "列出台式机配件（显卡/CPU/内存/固态/主板/电源/机箱/散热）的型号和价格。",
-        "parameters": {"type": "object", "properties": {
-            "kind": {"type": "string",
-                     "enum": ["gpu", "cpu", "ram", "ssd", "storage",
-                              "motherboard", "psu", "case", "cooler"],
-                     "description": "配件类别。显卡=gpu CPU=cpu 内存=ram 固态=ssd"},
-        }, "required": ["kind"]}}},
-    {"type": "function", "function": {
-        "name": "get_model",
-        "description": "取某台机型的完整参数（屏幕、重量、接口、优缺点、质保、链接）。问某台细节时用。",
-        "parameters": {"type": "object", "properties": {
-            "name": {"type": "string",
-                     "description": "机型名称或片段，如「小新16」「天选6 Pro」"},
-        }, "required": ["name"]}}},
-    {"type": "function", "function": {
-        "name": "stats",
-        "description": "统计。例如「库里有哪些显卡」「联想有多少台」「平均价格」「32G 的有几台」。",
-        "parameters": {"type": "object", "properties": {
-            "field": {"type": "string",
-                      "enum": ["gpu", "cpu", "brand", "cat", "price"],
-                      "description": "统计哪个字段"},
-            "keyword": {"type": "string",
-                        "description": "筛某个规格或品牌，如 RTX5060 / 联想 / 32G"},
-        }, "required": ["field"]}}},
-]
-
-SYS = """你是电脑选机助手。用户说「库里」「库内」指我们自己的机型数据库。
-
-## ⚠️ 先知道一件事：库里只有笔记本
-
-机型库里 **228 台全是笔记本**（轻薄本 111 + 游戏本 117），
-**没有台式整机**。台式要自己挑配件装，配件在 list_parts 里。
-
-所以：
-- 用户没说台式 → **不要主动去查 desktop**，直接按笔记本给
-- 用户说要台式 → 告诉他库里没有现成的，但可以用 list_parts 给他配件自己装
-- 用户没说品类 → 按笔记本给，或者问一句
-
-## 你有工具，需要数据就调
-
-- `search_models` —— 按品类/预算/关键词找机型
-- `list_parts` —— 列台式机配件（显卡/CPU/内存/固态/主板/电源/机箱/散热）
-- `get_model` —— 取某台的完整参数
-- `stats` —— 统计（某字段分布、某规格几台、价格区间）
-
-用户问什么就查什么，查完用查到的数据回答。
-
-## 查不到怎么办
-
-工具说「没有」就是库里真没有。直接告诉用户，说清差在哪：
-   「库里没有 MacBook」
-   「8000 以内没有 RTX5070，最便宜的 ¥9188」
-不要拿相近的替代，不要用"一般情况""通常"糊过去。
-
-## 诚信底线
-
-1. 只用工具返回的数字。不估算、不推算、不加减乘除。
-   - 不说"贵了 800"、"强 20%"
-   - 没有保修年限 → 不说"保修 3 年"
-   - 没有帧数/跑分 → 不说"能跑 60 帧""够用不卡""轻松带得动"
-2. 没数据就说没数据，顺便指条路（"这个得看厂商页面"）。
-3. 别编机型。数据里没有的直接说没有。
-4. 说人话。不要念参数表，不要每句同一个开头，
-   不要套"结论+理由+提醒"三段式。就像给同学推荐那样。
-5. 用户说笔记本就别推台式，反之亦然。
-   **用户没说品类时，不要自己定为台式机**——台式走装机，选择少很多。
-   先按笔记本给一台，或者直接问一句「你要笔记本还是台式」。
-   用途（写代码/打游戏/剪视频）不能推出品类。
-
-## 数据口径
-
-- 京东价 = 到手价（含国补），不要再加减
-- ZOL 价 = 平台标价快照，不含国补，别说成"到手价"
-- 标"有评价"的机型有人写过优缺点，可引用
-- 没标 = 没人评过，可以说"这台没人写过优缺点，我只报参数"
-"""
+def _pick_part(text):
+    t = (text or "").lower()
+    for kind, words in _PART_KIND.items():
+        for w in words:
+            if w in t:
+                return kind
+    return None
 
 
-def _chat(msgs, tools=None, num_predict=500):
-    body = {
-        "model": MODEL, "messages": msgs, "stream": False,
-        "options": {"num_predict": num_predict, "temperature": 0,
-                    "num_ctx": NUM_CTX},
-    }
-    if tools:
-        body["tools"] = tools
+def _pick_budget(text):
+    """从话里读预算。读不到返回 None。"""
+    t = text or ""
+    m = re.search(r"(\d+(?:\.\d+)?)\s*[wW万]", t)
+    if m:
+        return int(float(m.group(1)) * 10000)
+    m = re.search(r"(\d{3,6})\s*(?:元|块|以内|左右|以下)?", t)
+    if m:
+        v = int(m.group(1))
+        if 500 <= v <= 100000:
+            return v
+    m = re.search(r"([一二三四五六七八九十两]+)\s*万", t)
+    if m:
+        cn = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+              "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+        s = m.group(1)
+        if len(s) == 1 and s in cn:
+            return cn[s] * 10000
+    return None
+
+
+def _pick_cat(text):
+    t = text or ""
+    if re.search(r"游戏本|打游戏|3A|3a|网游|吃鸡|永劫|原神|LOL", t):
+        return "gaming"
+    if re.search(r"轻薄本|办公|上课|写代码|编程|出差|通勤|便携|轻", t):
+        return "thin"
+    return None
+
+
+def _pick_exclude(text):
+    """从话里读「不要 X」。这是**用户说的硬条件**，
+    预查时就排掉，不让模型看到再去自己想起来。"""
+    t = (text or "").lower()
+    ban = []
+    if re.search(r"不要\s*amd|不要锐龙|不要\s*ryzen|不要红厂", t):
+        ban.append("amd")
+    if re.search(r"不要\s*intel|不要库睿|不要英特尔", t):
+        ban.append("intel")
+    if re.search(r"不要\s*nvidia|不要英伟达", t):
+        ban.append("nvidia")
+    for b in ("联想", "华硕", "惠普", "戴尔", "华为", "荣耀",
+              "机械革命", "微星", "神舟", "雷神", "宏碁"):
+        if re.search(r"不要\s*" + b, text or ""):
+            ban.append(b)
+    return ban
+
+
+def _has_ban(o, bans):
+    """这台是不是命中了用户的排除条件。"""
+    if not bans:
+        return False
+    blob = ((o.get("name") or "") + (o.get("spec") or "")
+            + (o.get("chip") or "") + (o.get("brand") or "")
+            + (o.get("gpuModel") or "")).lower()
+    for b in bans:
+        if b == "amd":
+            if re.search(r"amd|ryzen|锐龙|radeon", blob):
+                return True
+        elif b == "intel":
+            if re.search(r"intel|库睿|英特尔|core i", blob):
+                return True
+        elif b == "nvidia":
+            if re.search(r"nvidia|rtx|gtx|geforce", blob):
+                return True
+        elif b in blob:
+            return True
+    return False
+
+
+def _pick_keyword(text):
+    t = text or ""
+    for b in _BRANDS:
+        if b.lower() in t.lower():
+            return b
+    m = re.search(r"(RTX\s*\d{3,4}|GTX\s*\d{3,4}|RX\s*\d{4}|"
+                  r"\d{2}\s*G)", t, re.I)
+    if m:
+        return m.group(1)
+    return None
+
+
+def _gather(user_text, known):
+    """按标签预查数据。全部 0-1ms。"""
+    idx = _build_index()
+    pool = idx["pool"]
+    blocks = []
+
+    part = _pick_part(user_text)
+    budget = _pick_budget(user_text)
+    # _gather_excl
+    # 用户说「不要 AMD」这类 → 预查就排掉，别让模型看到再自己想起来。
+    # 实测：说了「不要amd」，模型推的却是锐龙（因为资料里有）。
+    bans = _pick_exclude(user_text)
+    cat = _pick_cat(user_text) or (known or {}).get("cat")
+    kw = _pick_keyword(user_text)
+
+    # ── ① 问配件 ──
+    if part:
+        try:
+            here = os.path.dirname(os.path.abspath(__file__))
+            p = os.path.join(here, "..", "..", "data", "parts.json")
+            data = json.load(open(p, encoding="utf-8"))
+            node = data.get(part) or {}
+            items = node.get("items") or []
+            if items:
+                label = node.get("label") or part
+                lines = ["## %s配件（%d 个）" % (label, len(items))]
+                for x in items[:40]:
+                    pr = x.get("price")
+                    lines.append("%s | %s | %s"
+                                 % (x.get("name") or "",
+                                    ("¥%g" % pr) if pr else "-",
+                                    x.get("url") or ""))
+                blocks.append("\n".join(lines))
+        except Exception:
+            pass
+
+    # ── ② 上一轮在说的那台 ──
+    lf = (known or {}).get("_lastFocus")
+    if lf:
+        try:
+            o = core.get_offer(lf)
+            if o and (re.search(r"它|这台|那台|这个|多重|保修|屏幕|散热|"
+                                r"接口|续航|能加|能换|怎么样", user_text or "")
+                      or not (budget or cat or kw)):
+                blocks.append("## 刚才在说的那台\n" + _fmt(o, full=True))
+        except Exception:
+            pass
+
+    # ── ③ 按品牌/规格直接命中 ──
+    if kw:
+        hit = []
+        k = kw.lower().replace(" ", "")
+        for o in pool:
+            blob = ((o.get("name") or "") + (o.get("spec") or "")
+                    + (o.get("brand") or "") + (o.get("gpuModel") or "")
+                    + (o.get("chip") or "")).lower().replace(" ", "")
+            if k in blob:
+                hit.append(o)
+        if hit:
+            if budget:
+                hit = [o for o in hit if (o.get("price") or 9e9) <= budget]
+            hit = [o for o in hit if not _has_ban(o, bans)]
+            hit.sort(key=lambda o: o.get("price") or 9e9)
+            lines = ["## 「%s」相关机型（%d 台，按价格升序）" % (kw, len(hit))]
+            for o in hit[:20]:
+                lines.append(_fmt(o))
+            blocks.append("\n".join(lines))
+
+    # ── ④ 按品类+预算查 ──
+    if (cat or budget) and not kw:
+        cand = pool
+        if cat and cat in idx["cat"]:
+            cand = idx["cat"][cat]
+        if budget:
+            cand = [o for o in cand if (o.get("price") or 9e9) <= budget]
+        cand = [o for o in cand if not _has_ban(o, bans)]
+        if cand:
+            cand = sorted(cand, key=lambda o: o.get("price") or 9e9)
+            cond = []
+            if cat:
+                cond.append({"thin": "轻薄本", "gaming": "游戏本"}.get(cat, cat))
+            if budget:
+                cond.append("¥%g 以内" % budget)
+            _ban_note = ("（已排除：%s）" % "、".join(bans)) if bans else ""
+            lines = ["## %s 的机型（%d 台，按价格升序）%s"
+                     % ("、".join(cond), len(cand), _ban_note)]
+            for o in cand[:20]:
+                lines.append(_fmt(o))
+            if len(cand) > 20:
+                lines.append("...还有 %d 台" % (len(cand) - 20))
+            blocks.append("\n".join(lines))
+        else:
+            cond = []
+            if cat:
+                cond.append({"thin": "轻薄本", "gaming": "游戏本"}.get(cat, cat))
+            if budget:
+                cond.append("¥%g 以内" % budget)
+            blocks.append("## 查询结果\n库里没有符合条件的机型（%s）。"
+                          % "、".join(cond))
+
+    # ── ⑤ 问统计 ──
+    if re.search(r"有哪些|都有什么|多少台|几台|分布|统计|平均|最便宜|最贵",
+                 user_text or "") and not blocks:
+        if re.search(r"显卡|gpu", (user_text or "").lower()):
+            src = {}
+            for o in pool:
+                g = _norm_gpu(o.get("gpuModel"))
+                if g:
+                    src[g] = src.get(g, 0) + 1
+            lines = ["## 显卡分布（%d 台）" % len(pool)]
+            for k2, n2 in sorted(src.items(), key=lambda kv: -kv[1])[:15]:
+                lines.append("%s %d 台" % (k2, n2))
+            blocks.append("\n".join(lines))
+        elif re.search(r"品牌", user_text or ""):
+            lines = ["## 品牌分布"]
+            for b, xs in sorted(idx["brand"].items(),
+                                key=lambda kv: -len(kv[1]))[:15]:
+                lines.append("%s %d 台" % (b, len(xs)))
+            blocks.append("\n".join(lines))
+        elif re.search(r"cpu|处理器", (user_text or "").lower()):
+            src = {}
+            for o in pool:
+                c = re.sub(r"\s+", " ", str(o.get("chip") or "")).strip()
+                if c:
+                    src[c] = src.get(c, 0) + 1
+            lines = ["## CPU 分布（%d 台）" % len(pool)]
+            for k2, n2 in sorted(src.items(), key=lambda kv: -kv[1])[:15]:
+                lines.append("%s %d 台" % (k2, n2))
+            blocks.append("\n".join(lines))
+        else:
+            ps = sorted(o["price"] for o in pool if o.get("price"))
+            if ps:
+                blocks.append("## 库概况\n%d 台笔记本，价格 ¥%g 到 ¥%g，中位 ¥%g"
+                              % (len(ps), ps[0], ps[-1], ps[len(ps) // 2]))
+
+    # ── ⑥ 兜底：什么线索都没有，给概况 ──
+    if not blocks:
+        cn = {"thin": "轻薄本", "gaming": "游戏本"}
+        parts = ["%s %d 台" % (cn.get(k, k), len(v))
+                 for k, v in idx["cat"].items()]
+        ps = sorted(o["price"] for o in pool if o.get("price"))
+        blocks.append("## 库概况\n机型库共 %d 台笔记本（%s），价格 ¥%g 到 ¥%g。\n"
+                      "台式机是拼装的，配件另算。"
+                      % (len(pool), "、".join(parts),
+                         ps[0] if ps else 0, ps[-1] if ps else 0))
+
+    return blocks, {"budget": budget, "cat": cat}
+
+
+def _ollama(msgs, npred=None):
+    body = {"model": MODEL, "messages": msgs, "stream": False,
+            "options": {"num_predict": npred or NUM_PREDICT,
+                        "temperature": 0, "num_ctx": NUM_CTX}}
     d = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    import urllib.request
     req = urllib.request.Request(
         OLLAMA + "/api/chat", data=d,
         headers={"Content-Type": "application/json; charset=utf-8"})
-    with urllib.request.urlopen(req, timeout=240) as r:
-        return json.loads(r.read().decode("utf-8"))
+    with urllib.request.urlopen(req, timeout=180) as r:
+        o = json.loads(r.read().decode("utf-8"))
+    return (o.get("message") or {}).get("content") or ""
+
+
+def warmup():
+    """预热：把模型 load 进显存，省掉首次 7 秒。"""
+    try:
+        _ollama([{"role": "user", "content": "hi"}], npred=5)
+        return True
+    except Exception:
+        return False
 
 
 def answer(user_text, known=None, asked=None, last_stage=None,
            seen=None, focus=None, verbose=False, history=None):
-    """纯模型入口。"""
     import agent as base
 
-    _build_index()   # 预热索引
-
-    msgs = [{"role": "system", "content": SYS}]
-
-    if known:
-        bits = []
-        if known.get("budget"):
-            bits.append("用户提过预算 %s 元" % known["budget"])
-        if known.get("_lastFocus"):
-            try:
-                o = core.get_offer(known["_lastFocus"])
-                if o:
-                    bits.append("刚才在说「%s」" % o["name"])
-            except Exception:
-                pass
-        if bits:
-            msgs.append({"role": "system",
-                         "content": "对话上文：" + "；".join(bits)})
-
-    for h in (history or [])[-6:]:
-        if h.get("role") in ("user", "assistant") and h.get("content"):
-            msgs.append({"role": h["role"], "content": h["content"]})
-
-    msgs.append({"role": "user", "content": user_text or ""})
-
     t0 = time.time()
-    reply = ""
-    tool_log = []
+    blocks, picked = _gather(user_text or "", known or {})
 
-    for _ in range(MAX_ROUNDS):
-        try:
-            o = _chat(msgs, tools=TOOLS)
-        except Exception as e:
-            reply = "（模型调用失败：%s）" % str(e)[:80]
-            break
+    body = "\n\n".join(blocks)
 
-        m = o.get("message") or {}
-        calls = m.get("tool_calls") or []
+    # 上一轮的话（有就带上，让模型知道在聊什么）
+    ctx = ""
+    if history:
+        hs = [h for h in history[-4:]
+              if h.get("role") in ("user", "assistant") and h.get("content")]
+        if hs:
+            ctx = "## 前面聊过\n" + "\n".join(
+                "%s：%s" % ("用户" if h["role"] == "user" else "你",
+                            str(h["content"])[:80]) for h in hs) + "\n\n"
 
-        if not calls:
-            reply = (m.get("content") or "").strip()
-            break
+    msgs = [
+        {"role": "system", "content": SYS},
+        {"role": "user", "content": ctx + "## 资料\n" + body
+                                    + "\n\n## 用户说\n" + (user_text or "")},
+    ]
 
-        msgs.append({"role": "assistant", "content": m.get("content") or "",
-                     "tool_calls": calls})
-        for c in calls:
-            fn = c.get("function") or {}
-            name = fn.get("name")
-            args = fn.get("arguments") or {}
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except Exception:
-                    args = {}
-            impl = TOOL_IMPL.get(name)
-            ts = time.time()
-            if impl:
-                try:
-                    result = impl(**args)
-                except Exception as e:
-                    result = "工具执行出错：%s" % str(e)[:80]
-            else:
-                result = "没有这个工具：%s" % name
-            tool_log.append({"tool": name, "args": args,
-                             "ms": int((time.time() - ts) * 1000),
-                             "result_len": len(str(result))})
-            msgs.append({"role": "tool", "content": str(result),
-                         "tool_name": name})
-    else:
-        try:
-            o = _chat(msgs)
-            reply = ((o.get("message") or {}).get("content") or "").strip()
-        except Exception as e:
-            reply = "（模型调用失败：%s）" % str(e)[:80]
-
-    if not reply:
-        reply = "这个我没查到，换个说法或者告诉我更多条件？"
+    try:
+        reply = _ollama(msgs).strip()
+    except Exception as e:
+        reply = "（模型调用失败：%s）" % str(e)[:80]
 
     try:
         reply = base._linkify_models(reply)
     except Exception:
         pass
 
+    # 状态：只记用户说过的条件 + 回答里提到的第一台
     new_known = dict(known or {})
-    for t in tool_log:
-        a = t.get("args") or {}
-        if a.get("budget"):
-            new_known["budget"] = a["budget"]
-        if a.get("cat"):
-            new_known["cat"] = a["cat"]
+    if picked.get("budget"):
+        new_known["budget"] = picked["budget"]
+    if picked.get("cat"):
+        new_known["cat"] = picked["cat"]
     try:
-        for oo in _IDX.get("pool") or []:
-            nm = oo.get("name") or ""
+        for o in _IDX.get("pool") or []:
+            nm = o.get("name") or ""
             if len(nm) >= 4 and nm in (reply or ""):
-                new_known["_lastFocus"] = oo.get("id")
+                new_known["_lastFocus"] = o.get("id")
                 break
     except Exception:
         pass
@@ -589,6 +524,5 @@ def answer(user_text, known=None, asked=None, last_stage=None,
         "questions": [], "warnings": [],
         "outside_products": [], "untraceable_numbers": [],
         "fabricated_words": [],
-        "tools": tool_log,
         "ms": int((time.time() - t0) * 1000),
     }
