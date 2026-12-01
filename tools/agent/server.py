@@ -45,6 +45,14 @@ LOG_DIR = os.path.join(BASE, "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
 
 
+# 🔴 2026-12-01：**按用户保存对话历史**，供模型理解「前五台」「这几台」这类指代。
+#    前端没有保存聊天记录，所以历史在后端维护（前端不用改，刷新也能接上）。
+#    只留最近 16 条（8 轮），多了会撑大提示词、拖慢响应。
+#    进程重启就清空 —— 对话上下文本来就是会话级的。
+_HIST = {}
+_HIST_MAX = 16
+
+
 def _clean_uid(v):
     """客户端标识：只留字母数字和 -_，最长 32。
 
@@ -545,6 +553,7 @@ class H(BaseHTTPRequestHandler):
             req = {"text": text, "known": known, "asked": asked,
                    "last_stage": last_stage, "seen": seen, "focus_in": focus,
                    "uid": self._uid(_qs)}
+            _uid = req["uid"]
             if not text:
                 self._send(400, json.dumps({"error": "empty text"}))
                 return
@@ -557,13 +566,36 @@ class H(BaseHTTPRequestHandler):
             #      数据层只管"查"（按品类/预算筛、取参数、统计）
             #      模型自己判断"要查什么、怎么答、说几句"
             #      规则一行不参与判断，也不改写模型输出
+            #
+            # 🔴🔴 2026-12-01：**把对话历史交给模型**（用户要求）。
+            #
+            #    用户原话：「为什么还是看词表？模型不能去理解吗」
+            #
+            #    模型靠对话历史才能理解「前五台」「这几台」「第二台」这类指代。
+            #    实测（route-v10-q8）给了历史之后：
+            #      「告诉我前五台」→ 自己调 search_models(keyword=联想,
+            #                        budget=8000, limit=5)，参数全对
+            #      「第二台和第三台比一下」→ 直接说出第二台是拯救者R9000P
+            #    没有历史时它就瞎猜（问「这几台」它编了个 keyword=拯救者）。
+            #
+            #    前端没有保存对话记录，所以历史由**后端按 uid 维护**。
+            #    这样前端不用改，刷新页面也能接上。
             import os as _os
             if _os.environ.get("WB_MODE") == "pure":
                 try:
                     import agent_pure as _pure
+                    _hist = _HIST.get(_uid, [])
                     r = _pure.answer(text, known=known, asked=asked,
                                      last_stage=last_stage, seen=seen,
-                                     focus=focus)
+                                     focus=focus, history=_hist,
+                                     session_id=_uid)
+                    # 记下这一轮，供下一轮理解指代
+                    _hist = (_hist + [
+                        {"role": "user", "content": text},
+                        {"role": "assistant",
+                         "content": (r.get("reply") or "")[:1200]},
+                    ])[-16:]
+                    _HIST[_uid] = _hist
                 except Exception as _e:
                     print("[server] pure mode failed: %r" % _e, flush=True)
                     r = agent.run(text, known=known, asked=asked,
@@ -662,10 +694,17 @@ if __name__ == "__main__":
     # _PURE_WARMUP
     # 2026-12-01：纯模型版启动时预热一下，
     # 省掉首次调用的 7 秒模型加载。
+    #
+    # 🔴 2026-12-01：**函数名写错了 —— `_build_index` 不存在，正确是 `build_index`。**
+    #    启动日志实测：
+    #      [server] 预热失败 AttributeError("module 'agent_pure' has no
+    #                attribute '_build_index'")
+    #    被下面的 except 吞掉，所以一直没人发现 —— 预热从来没生效过，
+    #    每轮重启后第一句话都要白等 7 秒。
     if os.environ.get("WB_MODE") == "pure":
         try:
             import agent_pure as _ap
-            _ap._build_index()
+            _ap.build_index()
             if _ap.warmup():
                 print("[server] 纯模型版已预热", flush=True)
         except Exception as _e:
