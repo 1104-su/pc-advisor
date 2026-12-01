@@ -83,8 +83,93 @@ ck("有预算 → 贴近预算排（不是最便宜的）",
 _r1 = _json.loads(T.t_search_models(keyword="联想", budget=8000, limit=1))
 ck("limit=1 只回 1 台", len(_r1["items"]) == 1)
 
+# 🔴 2026-12-01 改判：**查不到不再返回 0 台。**
+#    旧设计「关键词匹配不到 → 返回 0 台」是那个
+#    「荣耀猎人是唯一一台」bug 的同类：模型看到 0/1 台，
+#    以为库里真没有，其实是它传的词没用。
+#    新设计：忽略无效关键词，退回其他条件的结果，并明确告知。
 _no = _json.loads(T.t_search_models(keyword="不存在的牌子XYZ", limit=5))
-ck("查不到时 total=0", _no.get("total") == 0)
+ck("无效关键词不返回 0 台", _no.get("total", 0) > 100,
+   "%d 台" % _no.get("total", 0))
+ck("无效关键词有告知", bool(_no.get("warnings")),
+   str(_no.get("warnings"))[:60])
+# 真的所有条件都排除光时，才允许 0（并说明是条件叠加导致）
+_imp = _json.loads(T.t_search_models(budget=1, limit=5))
+ck("条件叠加后确实为空时 total=0", _imp.get("total") == 0,
+   "%s" % _imp.get("total"))
+ck("为空时说明是条件导致", "放宽" in str(_imp.get("note", "")),
+   str(_imp.get("note"))[:50])
+
+print()
+print("=" * 80)
+print("二b、品类词不能当关键词过滤")
+print("=" * 80)
+# 🔴 2026-12-01 用户实测抓到的严重 bug：
+#    用户「预算9000，打游戏、剪视频、训练模型，屏幕素质要好」
+#    模型传了 keyword='游戏本'（它想表达"要游戏本"，合理）
+#    但 keyword 是当机型名片段做子串匹配的
+#    → 全库只有「荣耀猎人游戏本」名字里含这三个字 → 只剩 1 台
+#    → 模型答「荣耀猎人游戏本是唯一一台符合预算的，其他都超了」
+#    而那台是 2020 年的 RTX2060，预算内其实有 42 台、含 ¥8999 的 RTX4070。
+_base = _json.loads(T.t_search_models(budget=9000, cat="gaming", limit=5))
+_ck = _base["total"]
+for _kw in ("游戏本", "笔记本", "轻薄本", "本子", "电脑"):
+    _r = _json.loads(T.t_search_models(keyword=_kw, budget=9000,
+                                       cat="gaming", limit=5))
+    ck("品类词「%s」被忽略" % _kw, _r["total"] == _ck,
+       "%d vs %d" % (_r["total"], _ck))
+
+# 真实型号/品牌关键词必须仍然生效
+_r1 = _json.loads(T.t_search_models(keyword="RTX5060", budget=9000, limit=5))
+ck("显卡关键词仍然生效", 0 < _r1["total"] < _ck, "%d 台" % _r1["total"])
+_r2 = _json.loads(T.t_search_models(keyword="联想", budget=9000, limit=5))
+ck("品牌关键词仍然生效", _r2["total"] > 0, "%d 台" % _r2["total"])
+
+print()
+print("=" * 80)
+print("二c、工具必须对过滤诚实（不能静默缩小世界）")
+print("=" * 80)
+# 🔴 2026-12-01 用户：「要考虑本质，而不是见一个修一个」
+#
+# 本质是四步结构：
+#   ① 模型传的参数是自然语言碎片（'好一点的显卡' / '大内存'）
+#   ② 工具精确过滤 → 结果被意外收窄
+#   ③ 工具**不告诉模型砍掉了什么**
+#   ④ 模型基于错误基数下结论（「唯一一台」）
+#
+# 所以测的不是"某个词被过滤"，而是"工具有没有瞒着模型"。
+
+# ① 描述性关键词不能把结果打成 0（那是静默归零）
+_NULL_KW = ["好一点的显卡", "大内存", "高性能", "性价比高", "不知道"]
+_base = _json.loads(T.t_search_models(budget=9000, cat="gaming", limit=5))
+for _kw in _NULL_KW:
+    _r = _json.loads(T.t_search_models(keyword=_kw, budget=9000,
+                                       cat="gaming", limit=5))
+    ck("描述性词「%s」不归零" % _kw, _r["total"] == _base["total"],
+       "%d vs %d" % (_r["total"], _base["total"]))
+    ck("「%s」有告知被忽略" % _kw, bool(_r.get("warnings")),
+       str(_r.get("warnings"))[:50])
+
+# ② 返回里必须带全库基数（模型据此知道"库很大"）
+_r = _json.loads(T.t_search_models(keyword="RTX5060", budget=9000, limit=5))
+ck("返回带 before_filters", _r.get("before_filters", 0) > 100,
+   str(_r.get("before_filters")))
+ck("真实关键词仍生效（收窄了）", _r["total"] < _r["before_filters"],
+   "%d / %d" % (_r["total"], _r["before_filters"]))
+ck("收窄时汇报 dropped_by", bool(_r.get("dropped_by")),
+   str(_r.get("dropped_by")))
+
+# ③ stats 同样不许静默归零
+for _kw in ("游戏本", "笔记本", "好一点的显卡"):
+    _s = T.t_stats("gpu", keyword=_kw)
+    ck("stats「%s」不归零" % _kw, "共 227 台" in _s or "共 2" in _s, _s[:40])
+ck("stats 匹配不到时说明已忽略", "已忽略" in T.t_stats("gpu", keyword="不存在XYZ"))
+
+# ④ get_model 查不到时给候选或明确指引（不是干巴巴"没找到"）
+_g = T.t_get_model("暗影精灵")
+ck("get_model 能模糊命中", "暗影精灵" in _g, _g[:40])
+_g2 = T.t_get_model("完全不存在的型号ZZZ")
+ck("get_model 查不到时给指引", ("相近" in _g2 or "确认型号" in _g2), _g2[:60])
 
 print()
 print("=" * 80)

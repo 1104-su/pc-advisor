@@ -186,63 +186,107 @@ def _fmt_one(o, with_review=False):
 
 def t_search_models(keyword=None, budget=None, cat=None, limit=15,
                     with_review=False, exclude=None):
-    """搜机型。纯筛选，不做任何"用户想干嘛"的判断。
+    """搜机型。纯筛选，不判断"用户想干嘛"。
 
-    🔴 2026-12-01：**支持排除项（exclude）。**
-        实测「预算9000，打游戏，不要amd」→ 工具没有排除参数，
-        结果推了「拯救者R7000P（锐龙9 8940HX）」—— 用户明说不要 AMD。
-        模型没说错，是工具不给我表达这件事的入口。
+    🔴🔴 2026-12-01 重构（用户：「要考虑本质，而不是见一个修一个」）
 
-    🔴 2026-12-01：**返回短序号，不发长 id、不发 url。**
+    本质是一个四步结构，所有这类 bug 都长这样：
+      ① 模型传的参数是「自然语言碎片」，语义模糊
+            keyword='游戏本' / '好一点的显卡' / '大内存'
+      ② 工具按精确规则过滤 → 结果被意外收窄
+            '游戏本' 子串匹配 → 全库只剩 1 台
+      ③ 工具**不告诉模型砍掉了什么**
+            返回 {total: 1}，模型以为库里就 1 台
+      ④ 模型基于错误基数下结论
+            「荣耀猎人是唯一一台符合预算的，其他都超了」
 
-      用户要求：「代码只干一件事，把模型的回答加工成结构化数据，
-                用哪个代码去结构化输出，模型去挑选」
+    **关键在 ③。** 修法不是给每个词加白名单（那样永远补不完），
+    而是让工具对自己的过滤诚实：
 
-      第一版把整行 `名字 | ¥价 | 配置 | https://...` 喂给模型 → 模型原样抄，
-      一轮 24 秒。第二版给长 id（spec-parsed-jd-lenovo-xiaoxinpro16-u5-336h-24g-1t-20），
-      模型挑 15 台要把这 15 个 id 全回传一遍 → 27 秒，而且它抄错过。
+      · 每步过滤记录 before/after → 返回 dropped_by
+      · keyword 匹配不到任何机型 → **忽略它并告知**（不返回 0 台）
+      · 返回里带 before_filters / warnings
 
-      现在：每台只给一个序号 `n`（1,2,3…）。模型挑完只要说
-      `show_table(n=[1,3,5])`，几个数字而已。
-      → 模型管挑（它的强项），代码管查回真实数据和渲染（代码的强项）。
-      → 模型省 token，还不会把 id 抄错。
+    模型看到 before_filters=227、warning="关键词已忽略"，
+    就不会说"库里没有"。
+
+    ## 其它历史说明
+
+    支持 exclude（不要amd / 不要联想）。
+    返回短序号 n（1,2,3…），模型挑完说 show_table(n=[1,3,5])，
+    不用回传长 id —— 省 token 且不会抄错。
     """
     AP.build_index()
     pool = AP.build_index()["pool"]
 
+    dropped = {}          # 每个条件砍掉了多少台
+    warnings = []         # 工具对被忽略/失效参数的自述
+    n_before = len(pool)
     hit = pool
+
+    # ── 品类 ──
     if cat in ("thin", "gaming"):
+        before = len(hit)
         hit = [o for o in hit if (o.get("cat") or "") == cat]
+        if len(hit) < before:
+            dropped["cat"] = before - len(hit)
+
+    # ── 预算 ──
     if budget:
         try:
             b = int(budget)
+            before = len(hit)
             hit = [o for o in hit if (o.get("price") or 9e9) <= b]
+            if len(hit) < before:
+                dropped["budget"] = before - len(hit)
         except (TypeError, ValueError):
-            pass
-    if keyword:
-        kw = str(keyword).strip()
-        # ① 先按品牌全量（含子系列：拯救者/小新/ThinkBook）
+            warnings.append("budget「%s」不是数字，已忽略" % budget)
+
+    # ── 关键词 ──
+    kw = str(keyword or "").strip()
+    if kw:
+        _GENERIC = (
+            "游戏本", "轻薄本", "笔记本", "本子", "笔电", "电脑", "台式机",
+            "台式", "主机", "整机", "机型", "机器", "notebook", "laptop",
+            "gaming", "thin",
+        )
+        if kw.lower().replace(" ", "") in _GENERIC:
+            warnings.append("关键词「%s」是品类词，已忽略（品类用 cat 表达）" % kw)
+            kw = ""
+
+    if kw:
+        before = len(hit)
+        sub = None
+        # ① 品牌（含子系列：拯救者/小新/ThinkBook）
         by_brand = AP.brand_models(kw)
         if by_brand:
             ids = {o.get("id") for o in by_brand}
-            hit = [o for o in hit if o.get("id") in ids]
-        else:
-            # ② 按名字智能匹配（lookup_by_name 处理「小新16」→「小新 Pro 16」
-            #    这种口语简称，也处理型号数字不误命中内存容量）
+            sub = [o for o in hit if o.get("id") in ids]
+        if sub is None:
+            # ② 名字智能匹配（「小新16」→「小新 Pro 16」，不误命中内存容量）
             named = AP.lookup_by_name(kw, 40)
             if named:
                 ids = {o.get("id") for o in named}
-                hit = [o for o in hit if o.get("id") in ids]
-            else:
-                # ③ 兜底：去空格子串（型号/显卡类关键词，如 RTX5060）
-                kl = re.sub(r"\s+", "", kw.lower())
-                hit = [o for o in hit
-                       if kl in re.sub(r"\s+", "",
-                                       ((o.get("name") or "") + (o.get("spec") or "")
-                                        + str(o.get("gpuModel") or "")).lower())]
+                sub = [o for o in hit if o.get("id") in ids]
+        if sub is None:
+            # ③ 兜底：去空格子串（型号/显卡类，如 RTX5060）
+            kl = re.sub(r"\s+", "", kw.lower())
+            sub = [o for o in hit
+                   if kl in re.sub(r"\s+", "",
+                                   ((o.get("name") or "") + (o.get("spec") or "")
+                                    + str(o.get("gpuModel") or "")).lower())]
 
-    # 🔴 排除项（不要amd / 不要联想 / 不要nvidia）
-    #    用户明确排除的，一台都不能出现在结果里。
+        if sub:
+            hit = sub
+            if len(hit) < before:
+                dropped["keyword"] = before - len(hit)
+        else:
+            # 🔴 关键：匹配不到 → 忽略，不归零，并明确告知
+            warnings.append(
+                "关键词「%s」在库里匹配不到任何机型，已忽略它、"
+                "按其他条件检索" % kw)
+
+    # ── 排除项 ──
     if exclude:
         if isinstance(exclude, str):
             exclude = [exclude]
@@ -268,25 +312,34 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
                     return True
             return False
 
+        before = len(hit)
         hit = [o for o in hit if not _banned(o)]
+        if len(hit) < before:
+            dropped["exclude"] = before - len(hit)
 
-    # 有预算 → 按贴近预算排（用户说"8000左右"不是"8000以下最便宜的先"）
+    # ── 排序 ──
     if budget:
         try:
             b = int(budget)
             hit = sorted(hit, key=lambda o: abs((o.get("price") or 0) - b))
         except (TypeError, ValueError):
-            pass
+            hit = sorted(hit, key=lambda o: o.get("price") or 9e9)
     else:
         hit = sorted(hit, key=lambda o: o.get("price") or 9e9)
 
     n = max(1, min(int(limit or 15), 40))
     shown = hit[:n]
     if not shown:
-        return json.dumps({"total": 0, "items": [],
-                           "note": "库里没有符合条件的机型"}, ensure_ascii=False)
+        return json.dumps({
+            "total": 0, "items": [],
+            "before_filters": n_before,
+            "applied": {"keyword": kw or None, "budget": budget,
+                        "cat": cat, "exclude": exclude},
+            "dropped_by": dropped,
+            "warnings": warnings,
+            "note": "所有条件叠加后一台都不剩。可以考虑放宽某一条。",
+        }, ensure_ascii=False)
 
-    # 记下这批，供 show_table 用序号引用
     _set_last_items(shown)
 
     items = []
@@ -294,18 +347,6 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
         it = {"n": i, "name": o.get("name"), "price": o.get("price"),
               "cat": AP.CAT_CN.get(o.get("cat") or "", o.get("cat")),
               "spec": str(o.get("spec") or "")[:60],
-              # 🔴 2026-12-01：**必须给 url。**
-              #    实测 22:06：用户问「要笔记本，预算6500」，模型推了
-              #    MateBook D 16 / MagicBook Pro / 小新 Pro 三台，
-              #    **三条链接全是同一个** item.jd.com/100403249096.html。
-              #
-              #    根因是我的设计漏洞：工具为了省 token 故意不发 url，
-              #    但提示词又要求"每台都要带链接" → 模型只能编，
-              #    于是把它记住的那一个链接套给了所有机型。
-              #    第三台「小新 Pro 酷睿Ultra 5 125H」更是库里根本没有的机型。
-              #
-              #    这不是模型的错 —— 需求矛盾：不给数据又要求输出。
-              #    url 是一条长字符串，但**它是事实，不能靠模型猜**。
               "url": o.get("url") or ""}
         if with_review:
             dn = o.get("derivedNotes") or []
@@ -314,22 +355,58 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
             it["con"] = [str(x.get("text")) for x in dn
                          if x.get("kind") == "con" and x.get("text")][:4]
         items.append(it)
-    return json.dumps({
-        "total": len(hit), "shown": len(items),
+
+    out = {
+        "total": len(hit),          # 过滤后剩多少台
+        "shown": len(items),
+        "before_filters": n_before,  # 全库多少台（模型能据此知道"库很大"）
         "sorted_by": ("贴近预算" if budget else "价格从低到高"),
         "items": items,
         "hint": "要列给用户看就调 show_table(n=[序号...])",
-    }, ensure_ascii=False)
+    }
+    if dropped:
+        out["dropped_by"] = dropped
+    if warnings:
+        out["warnings"] = warnings
+    return json.dumps(out, ensure_ascii=False)
 
 
 def t_get_model(name):
-    """取某台完整参数。"""
+    """取某台完整参数。
+
+    🔴 2026-12-01：**查不到时给候选，别只说"没找到"。**
+        模型拿到「库里没找到」就只能回用户"没有这台"，
+        但它其实可能只是名字差一点（「小新16」→「小新 Pro 16」）。
+        给几个相近的，模型能自己纠正或反问用户。
+    """
     AP.build_index()
-    cands = AP.lookup_by_name(name or "", 5)
+    nm = str(name or "").strip()
+    if not nm:
+        return "要查哪一台？给我机型名（比如「小新 Pro 16」「拯救者R9000P」）。"
+
+    cands = AP.lookup_by_name(nm, 5)
     if not cands:
-        cands = AP.brand_models(name or "")
+        cands = AP.brand_models(nm)
     if not cands:
-        return "库里没找到「%s」。" % (name or "")
+        # 拿名字里的词再模糊试一次，给模型几个候选
+        import re as _re
+        parts = [p for p in _re.split(r"[\s/·,，]+", nm) if len(p) >= 2]
+        guess = []
+        for p in parts:
+            guess += AP.lookup_by_name(p, 5)
+        seen, uniq = set(), []
+        for g in guess:
+            if str(g.get("id")) not in seen:
+                seen.add(str(g.get("id")))
+                uniq.append(g)
+        if uniq:
+            return ("库里没有叫「%s」的机型。相近的有：%s\n"
+                    "（用其中一个准确名字再查一次）"
+                    % (nm, "、".join((g.get("name") or "")[:26]
+                                    for g in uniq[:5])))
+        return ("库里没有叫「%s」的机型，也没找到相近的。"
+                "可以问用户确认型号，或用 search_models 按条件搜。" % nm)
+
     o = cands[0]
     dn = o.get("derivedNotes") or []
     ps = [str(x.get("text")) for x in dn
@@ -348,51 +425,75 @@ def t_get_model(name):
 
 
 def t_stats(field, keyword=None):
-    """统计。"""
+    """统计。
+
+    🔴 2026-12-01：**返回里必须带「全库多少台」和「有没有条件被忽略」。**
+        否则模型看到「共 1 台」无法分辨是"库里就 1 台"还是
+        "我传了个没用的关键词被过滤成 1 台"，就会说"库里没有"。
+        这是 docs/工具层隐患审计.md 里那类 bug 的共同结构。
+    """
     AP.build_index()
     idx = AP.build_index()
     pool = idx["pool"]
     from collections import Counter
-    if keyword:
-        # 🔴 2026-12-01：**匹配前统一去空格。**
-        #    gpuModel 里是「RTX 5060」（带空格），用户/模型传的是「RTX5060」，
-        #    原来直接子串比 → 匹配不到 → 41 台被过滤成 33 台，
-        #    模型照着这个错数字回答，还自称"全库统计"。
-        #    凡是型号类的比较都要去空格（RTX 5060 / RTX5060 / rtx 5060）。
-        kl = re.sub(r"\s+", "", str(keyword).lower())
-        pool = [o for o in pool
-                if kl in re.sub(r"\s+", "",
-                                ((o.get("name") or "") + (o.get("spec") or "")
-                                 + str(o.get("gpuModel") or "")
-                                 + str(o.get("chip") or "")
-                                 + (o.get("brand") or "")).lower())]
+    n_before = len(pool)
+    note = ""
+
+    kw = str(keyword or "").strip()
+    if kw:
+        # 品类词当关键词没意义（「游戏本」→ 会把统计打成 1 台）
+        _GENERIC = ("游戏本", "轻薄本", "笔记本", "本子", "笔电", "电脑",
+                    "台式机", "台式", "主机", "整机", "机型", "机器")
+        if kw.lower().replace(" ", "") in _GENERIC:
+            note = "（关键词「%s」是品类词，已忽略；按品类统计请用 field=cat）" % kw
+            kw = ""
+    if kw:
+        # ⚠️ 去空格再比：gpuModel 是「RTX 5060」，传的是「RTX5060」
+        kl = re.sub(r"\s+", "", kw.lower())
+        sub = [o for o in pool
+               if kl in re.sub(r"\s+", "",
+                               ((o.get("name") or "") + (o.get("spec") or "")
+                                + str(o.get("gpuModel") or "")
+                                + str(o.get("chip") or "")
+                                + (o.get("brand") or "")).lower())]
+        if sub:
+            pool = sub
+        else:
+            note = ("（关键词「%s」在库里匹配不到，已忽略；"
+                    "下面是全库统计）" % kw)
+
+    scope = ("全库 %d 台" % n_before) if len(pool) == n_before \
+        else ("全库 %d 台里筛出 %d 台" % (n_before, len(pool)))
+
+    def _tail(txt):
+        return txt + (" " + note if note else "") + "（%s）" % scope
 
     if field == "brand":
         c = Counter((o.get("brand") or "未知") for o in pool)
-        return "共 %d 台，品牌分布：%s" % (
-            len(pool), "、".join("%s %d 台" % (k, v) for k, v in c.most_common(15)))
+        return _tail("共 %d 台，品牌分布：%s" % (
+            len(pool), "、".join("%s %d 台" % (k, v) for k, v in c.most_common(15))))
     if field == "cat":
         c = Counter(AP.CAT_CN.get(o.get("cat") or "", o.get("cat") or "未知")
                     for o in pool)
-        return "共 %d 台，品类分布：%s" % (
-            len(pool), "、".join("%s %d 台" % (k, v) for k, v in c.most_common()))
+        return _tail("共 %d 台，品类分布：%s" % (
+            len(pool), "、".join("%s %d 台" % (k, v) for k, v in c.most_common())))
     if field == "gpu":
         c = Counter(AP.norm_gpu(o.get("gpuModel")) for o in pool)
         c.pop("", None)
-        return "共 %d 台，显卡分布：%s" % (
-            len(pool), "、".join("%s %d 台" % (k, v) for k, v in c.most_common(15)))
+        return _tail("共 %d 台，显卡分布：%s" % (
+            len(pool), "、".join("%s %d 台" % (k, v) for k, v in c.most_common(15))))
     if field == "cpu":
         c = Counter(str(o.get("chip") or "").strip() for o in pool)
         c.pop("", None)
-        return "共 %d 台，CPU 分布：%s" % (
-            len(pool), "、".join("%s %d 台" % (k, v) for k, v in c.most_common(15)))
+        return _tail("共 %d 台，CPU 分布：%s" % (
+            len(pool), "、".join("%s %d 台" % (k, v) for k, v in c.most_common(15))))
     if field == "price":
         ps = sorted(o["price"] for o in pool if o.get("price"))
         if not ps:
-            return "没有价格数据。"
-        return ("共 %d 台，价格 ¥%g ~ ¥%g，中位 ¥%g，平均 ¥%.0f"
-                % (len(ps), ps[0], ps[-1], ps[len(ps) // 2],
-                   sum(ps) / len(ps)))
+            return _tail("没有价格数据。")
+        return _tail("共 %d 台，价格 ¥%g ~ ¥%g，中位 ¥%g，平均 ¥%.0f"
+                     % (len(ps), ps[0], ps[-1], ps[len(ps) // 2],
+                        sum(ps) / len(ps)))
     return "不支持的统计字段：%s" % field
 
 
