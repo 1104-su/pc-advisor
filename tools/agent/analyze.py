@@ -273,7 +273,41 @@ def analyze(q, offs=None):
         return res
 
     if agg == "distribution":
+        # 🔴 2026-12-01：**文本字段的「分布」= 按该字段分组计数**。
+        #
+        #    实测（v10 模型）：「各品牌分布」→ 模型解析成
+        #      {agg: distribution, field: brand}
+        #    而 distribution 只处理数值（nums），brand 是文本 →
+        #      nums 为空 → ok=False "没有可分布的数值"
+        #    → agent.py L8483 的 `except Exception: pass` 把它吃掉
+        #    → 落到 clarify，回「你要笔记本还是台式机？」（答非所问）
+        #
+        #    同一个意思换个说法「各品牌数量对比」就能跑对，
+        #    因为模型那时给了 groupby。**是字段类型没分流，不是模型错。**
+        #    品牌/品类/厂商这类文本字段，"分布"天然就是计数分布。
         if not nums:
+            _gf = field or group_by
+            if _gf:
+                buckets = {}
+                for o in pool:
+                    g = _val(o, _gf)
+                    if g in (None, ""):
+                        continue
+                    buckets[str(g)] = buckets.get(str(g), 0) + 1
+                if buckets:
+                    res["ok"] = True
+                    # ⚠️ 组的 value 必须是 {"n": 台数}，不能直接给 int。
+                    #    analyze_ctx.remember() 里 `x[1].get("n", 0)` 会炸
+                    #    （AttributeError: 'int' object has no attribute 'get'）。
+                    #    和上面 groupby 分支的结构保持一致。
+                    res["groups"] = dict(
+                        sorted(buckets.items(),
+                               key=lambda x: (-x[1], x[0])))
+                    res["groups"] = {k: {"n": v}
+                                     for k, v in res["groups"].items()}
+                    res["text"] = "按「%s」分了 %d 组" % (
+                        FIELDS.get(_gf, _gf), len(buckets))
+                    return res
             res["ok"] = False
             res["text"] = "没有可分布的数值。"
             return res

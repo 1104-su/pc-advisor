@@ -12,7 +12,11 @@ import core
 # 模型地址与名字走环境变量（2026-11-13）：不同机器的 Ollama 地址/模型名不一样，
 # 写死会让别人 clone 下来直接跑不起来。默认值仍是本机 + 原来那个名字。
 API = (os.environ.get("OLLAMA_URL") or "http://127.0.0.1:11434/api/chat")
-MODEL = (os.environ.get("MODEL") or "route-v6-q8")
+# 🔴 2026-12-01：默认模型从 route-v6-q8 升到 route-v10-q8，和主线对齐。
+#    原来规则版默认吃 v6，比主线落后 4 代 —— 回归测试实际跑的是旧模型，
+#    跟线上行为不一致（同一句话 v6 和 v10 的分支判定会不同）。
+#    仍可用环境变量 MODEL 覆盖。
+MODEL = (os.environ.get("MODEL") or "route-v10-q8")
 
 SLOT_SYS = """你是购买电脑需求的解析器。从用户的话中抽取槽位，只输出 JSON。
 
@@ -5038,9 +5042,24 @@ def apply_defaults(slots):
 
 
 def chat(messages, fmt=None, num_predict=200, temperature=0):
+    # 🔴 2026-12-01：**必须显式传 num_ctx，不能吃 Modelfile 的默认值。**
+    #
+    #    Modelfile（route-v6-q8）里写死 `PARAMETER num_ctx 4096`，
+    #    而 Ollama 对「超出上下文」是**硬报错**、不截断：
+    #      HTTP 400 {"error":"request (5691 tokens) exceeds the
+    #                 available context size (4096 tokens)"}
+    #
+    #    实测（test_multiturn M04「5000 的轻薄机…」→「还有别的品牌吗」）：
+    #      system 3278 字 + user 4543 字 = 5691 token > 4096
+    #      → 直接抛 HTTPError，整条对话崩掉，前端只看到「出错了」。
+    #
+    #    纯模型版 agent_pure.py 一直有传 NUM_CTX(8192)，所以那边没这问题；
+    #    规则版这里漏了，只要多轮上下文一攒长就必崩。
+    #    用 options 覆盖，和 pure 版保持一致口径。
     payload = {"model": MODEL, "stream": False, "think": False,
                "messages": messages,
-               "options": {"num_predict": num_predict, "temperature": temperature}}
+               "options": {"num_predict": num_predict, "temperature": temperature,
+                           "num_ctx": int(os.environ.get("WB_NUM_CTX", "8192"))}}
     if fmt:
         payload["format"] = fmt
     req = urllib.request.Request(
@@ -8462,8 +8481,17 @@ def _run(user_text, known=None, asked=None, last_stage=None, seen=None,
                             "untraceable_numbers": [],
                             "fabricated_words": []}
         except Exception:
-            # 分析失败不吞掉：落到下面正常流程（最差也是普通推荐）
-            pass
+            # 🔴 2026-12-01：**不能静默吞掉**。
+            #    实测「各品牌分布」的分析分支在这里抛了「没有可分布的数值」，
+            #    被 `pass` 吞掉后落到 clarify，用户看到的是
+            #    「你要笔记本还是台式机？」—— 查不出是哪里出的错。
+            #    仍然降级（最差是普通推荐），但留下痕迹。
+            try:
+                import traceback as _tb
+                print("[analyze] 分析分支失败，已降级：%s" % _tb.format_exc()[:600],
+                      flush=True)
+            except Exception:
+                pass
 
     # 0c. 用户**直接点名**了库里某台机型 → 就地切 focus 回答，不进推荐流程。
     #

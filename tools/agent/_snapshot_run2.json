@@ -436,7 +436,7 @@
   "kw_k": [],
   "sig": {
    "stage": "clarify",
-   "cat": "thin",
+   "cat": null,
    "budget": null,
    "purpose": [],
    "carry": null,
@@ -1144,7 +1144,7 @@
    "focus"
   ],
   "sig": {
-   "stage": "fit",
+   "stage": "compare",
    "cat": null,
    "budget": null,
    "purpose": [],

@@ -263,6 +263,38 @@ def _extract_json(text):
         end = i          # 这个 `{` 不行，继续往前找
 
 
+def _analyze_veto_label(t, has_stat):
+    """模型判 analyze 时，该不该否决？返回 (label, why)。
+
+    🔴 2026-12-01：**这个判断以前在两个地方各写了一遍**
+    （model_route L393 和 classify L1118），改一份漏一份。
+    实测代价：只改了 classify 那份，「这个价格的机器有什么」仍然错。
+    统一到这里，两处都调用。
+
+    返回 None 表示不否决（保留 analyze）。
+    """
+    # 「这个价 / 这台 / 它」不一定是"指着当前这台"：
+    #   「这个价在市场上算什么水平」→ 问当前这台 → ask_current
+    #   「这个价格的机器有什么」  → 问价位段范围 → state_range
+    _about_current = re.search(r"这个价|这台|它|该机|这款", t)
+    if not _about_current and has_stat:
+        return None
+    if _about_current:
+        _PRICE_LEVEL = re.search(
+            r"算什么|什么水平|怎么样|划算|贵不贵|值不值|合理|值得买|"
+            r"在市场上|性价比", t)
+        _RANGE_SUBJ = re.search(
+            r"(机器|机型|笔记本|本子|电脑|产品)\s*有|有什么|有哪些|能买|"
+            r"可选|哪几款|几款|都能买", t)
+        if _RANGE_SUBJ and not _PRICE_LEVEL:
+            return (agent.INTENT_STATE_RANGE,
+                    "model:analyze(analyze否决-问价位段范围)")
+        return (agent.INTENT_ASK_CURRENT,
+                "model:analyze(analyze否决)")
+    return (agent.INTENT_STATE_RANGE,
+            "model:analyze(analyze否决)")
+
+
 def model_route(text, focus=None):
     """问模型，**一次推理出全部路由决策**。
 
@@ -391,10 +423,9 @@ def model_route(text, focus=None):
                 #    另外：SYS_TMPL 里原来写的「哪个最便宜 → state_range」是错的，
                 #    已同步改正。
                 _has_stat = re.search(_STAT_PAT, _t)
-                _about_current = re.search(r"这个价|这台|它|该机|这款", _t)
-                if not _has_stat or _about_current:
-                    lab = (agent.INTENT_ASK_CURRENT if _about_current
-                           else agent.INTENT_STATE_RANGE)
+                _veto = _analyze_veto_label(_t, _has_stat)
+                if _veto:
+                    lab = _veto[0]
                     _vetoed = True
             res = {"intent": lab, "topic": topic or None,
                    "fit": bool(fit) if fit is not None else None,
@@ -1115,13 +1146,11 @@ def classify(text, focus=None, allow_model=True):
 
     if m_lab == agent.INTENT_ANALYZE:
         _has_stat = re.search(_STAT_PAT, t)
-        _about_current = re.search(r"这个价|这台|它|该机|这款", t)
-        if not _has_stat or _about_current:
-            if _about_current:
-                return (agent.INTENT_ASK_CURRENT,
-                        "rule:问的是当前这台的价位水平，不是全库统计（analyze 否决）")
-            return (agent.INTENT_STATE_RANGE,
-                    "rule:没有明确统计动作，不是 analyze（否决）")
+        # 判据统一在 _analyze_veto_label（原来这里和 model_route 各抄一份，
+        # 改一份漏一份 —— 实测只改这里没用，「这个价格的机器有什么」仍然错）。
+        _veto = _analyze_veto_label(t, _has_stat)
+        if _veto:
+            return _veto
 
     # 🔴🔴 2026-11-26：**纯用途短句兜底**。
     #

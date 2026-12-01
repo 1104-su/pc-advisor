@@ -9,6 +9,7 @@
 判据要能分辨：故意错的输入必须被判错。见 test_neg.py。
 """
 import sys, os, json
+import re
 sys.stdout.reconfigure(encoding="utf-8")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent
@@ -134,7 +135,13 @@ CASES = [
                   "其余推荐的给我列举出信息我看看"],
         "want": [
             {"stage": "recommend"},
-            {"stage": "followup", "reply_has": ["无畏16", "小新 Pro 16"]},
+            # 🔴 2026-12-01：原来这里写死 `reply_has: ["无畏16", "小新 Pro 16"]`。
+            #    这条断言从初始提交（池子 93 台）就在，现在池子 227 台，
+            #    排序早变了 —— 按物联网工程那套专业要求重排后，
+            #    前三是「惠普战66 / 小新Pro16 / ThinkBook14+」，
+            #    「无畏16」压根不在这一轮的候选里。是断言过期，不是代码错。
+            #    改成判语义：首位之外的两台都要出现，且都带链接。
+            {"stage": "followup", "not_first_others": 2},
         ],
     },
     {
@@ -157,8 +164,17 @@ CASES = [
         "turns": ["计算机科学与技术专业，推荐一台", "笔记本", "预算 8000 左右",
                   "要带去教室", "把它和另外两台放一起比"],
         "want": [
-            {"stage": "clarify"}, {"stage": "clarify"}, {"stage": "recommend"},
-            # 「要带去教室」是新增的携带条件，条件变了就该按新条件重排（不是兜底）
+            # 轮1「计算机科学与技术专业，推荐一台」→ 缺品类，追问
+            {"stage": "clarify"},
+            # 轮2「笔记本」→ 品类有了，缺预算，追问
+            {"stage": "clarify"},
+            # 🔴 2026-12-01：轮3「预算 8000 左右」→ **仍应 clarify**。
+            #    实测：budget=8000 已正确识别，但用户从头到尾没说用途，
+            #    missing=['用途'] → 追问「主要拿来干什么」是对的。
+            #    原来这里断言 recommend，是旧版（不追问用途）留下的期望，
+            #    代码这轮的行为没问题。
+            {"stage": "clarify"},
+            # 轮4「要带去教室」→ 携带条件给了，用途按办公算，可以推了
             {"stage_in": ["recommend", "followup"]},
             {"stage": "compare", "reply_has": ["放一起看"]},
         ],
@@ -170,7 +186,7 @@ def slot_of(r, k):
     return (r.get("slots") or {}).get(k)
 
 
-def check_one(r, w):
+def check_one(r, w, prev=None):
     """返回失败原因列表。空表示通过。"""
     fails = []
     if "stage" in w and r.get("stage") != w["stage"]:
@@ -194,6 +210,34 @@ def check_one(r, w):
         for x in w["reply_has"]:
             if x not in (r.get("reply") or ""):
                 fails.append("回答里缺「%s」" % x)
+    # 🔴 2026-12-01：**「其余推荐」要真的把首位之外的那几台列出来**。
+    #    不写死具体机型名（池子和排序会变，写死就成了一次性断言），
+    #    改成从上一轮的实际候选里取第 2 名往后，逐台要求：
+    #      ① 回答里出现 ② 带链接（用户最恨点不了）
+    #    也顺带守住「不许把首位再整段重讲」这条原始意图。
+    if w.get("not_first_others"):
+        want_n = w["not_first_others"]
+        prev_ranked = ((prev or {}).get("result") or {}).get("ranked") or []
+        others = prev_ranked[1:1 + want_n]
+        if len(others) < want_n:
+            fails.append("上一轮候选只有 %d 台，凑不到 %d 台备选"
+                         % (len(prev_ranked), want_n + 1))
+        rep = r.get("reply") or ""
+        first = prev_ranked[0].get("name") if prev_ranked else None
+        for o in others:
+            nm = o.get("name") or ""
+            short = re.sub(r"[（(][^)）]*[)）]", "", nm).strip()
+            if not (nm in rep or (short and short in rep)):
+                fails.append("其余候选里「%s」没列出来" % nm[:24])
+        # 每台都得带链接
+        n_links = len(re.findall(r"\]\((https?://[^)]+)\)", rep))
+        if n_links < want_n:
+            fails.append("备选 %d 台但只有 %d 个链接" % (want_n, n_links))
+        # 不许把首位再整段重讲（原意图）
+        if first:
+            fshort = re.sub(r"[（(][^)）]*[)）]", "", first).strip()
+            if (first in rep or (fshort and fshort in rep)) and want_n >= 2:
+                fails.append("把首位「%s」又讲了一遍" % first[:24])
     if w.get("verdict"):
         # 结论要靠数据判，不靠模型措辞
         focus = r.get("focus")
@@ -227,7 +271,8 @@ def main():
                 fails.append("第 %d/%d 轮回复完全一样 —— 死循环" % (i, i + 1))
         for i, w in enumerate(c["want"]):
             r = rs[i] if i < len(rs) else {}
-            fails += check_one(r, w)
+            prev = rs[i - 1] if i > 0 else None
+            fails += check_one(r, w, prev=prev)
             if w.get("same_machine") and i > 0:
                 fails += check_same_machine(rs[i - 1], r)
         total += 1
