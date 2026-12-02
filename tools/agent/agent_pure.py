@@ -1455,13 +1455,29 @@ def answer(user_text, known=None, asked=None, last_stage=None,
     tables = []          # 模型调 show_table 时，代码渲染好的表格
     cards = []           # 结构化卡片（给前端渲染，见 to_card）
     stats_src = []       # stats 工具返回的原文（出口核对模型有没有丢数字）
+    # 🔴 2026-12-02：**第 1 轮给较小的 num_predict。**
+    #
+    #    实测「把所有机型列出来」：
+    #      第1轮 13664ms，写了 **1329 字**的推理（被清理了，用户看不到）
+    #      第2轮 482ms，调 stats
+    #      第3轮 878ms，正常回答
+    #      总 15.5 秒 —— 13.7 秒全浪费在生成那段没人看的推理上。
+    #
+    #    第 1 轮的任务只是「决定调哪个工具」，不需要长文本。
+    #    工具调用本身约 114 token，给 200 足够。
+    #    （前面几轮都可能只调工具，所以统一 200；
+    #      最后一轮不带工具时才用 NUM_PREDICT_LIST 给足空间。）
     npred = NUM_PREDICT_LIST
     _rounds_done = 0
 
     for _round in range(MAX_TOOL_ROUNDS):
         _rounds_done = _round + 1
+        # 🔴 2026-12-02：前几轮只给 220 token（够调工具），
+        #    最后一轮才给足 —— 避免模型在"决定调哪个工具"时写长篇推理。
+        #    实测「把所有机型列出来」第1轮写了 1329 字、花 13.7 秒。
+        _np = 220 if _round < MAX_TOOL_ROUNDS - 1 else NUM_PREDICT_LIST
         try:
-            m = _chat_tools(msgs, tools=TOOLS, npred=npred)
+            m = _chat_tools(msgs, tools=TOOLS, npred=_np)
         except Exception as e:
             reply = "（模型调用失败：%s）" % str(e)[:80]
             break
