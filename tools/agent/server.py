@@ -578,7 +578,26 @@ class H(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(n).decode("utf-8"))
-            text = (body.get("text") or "").strip()
+            # 🔴 2026-12-02：**text 不一定是字符串，要健壮解析。**
+            #
+            #    实测（健壮性测试）：
+            #      {"text": 12345}     → HTTP 500 'int' object has no attribute 'strip'
+            #      {"text": ["a","b"]} → HTTP 500 'list' object has no attribute 'strip'
+            #
+            #    前端正常不会这么传，但接口暴露在公网（有隧道），
+            #    任何畸形请求都不该让服务抛未捕获异常。
+            _raw = body.get("text")
+            if isinstance(_raw, str):
+                text = _raw.strip()
+            elif isinstance(_raw, (int, float)):
+                text = str(_raw).strip()
+            elif isinstance(_raw, (list, tuple)):
+                # 数组拼成一句（兼容前端误传）
+                text = " ".join(str(x) for x in _raw if x is not None).strip()
+            elif _raw is None:
+                text = ""
+            else:
+                text = str(_raw).strip()
             known = body.get("known") or None
             asked = body.get("asked") or None
             last_stage = body.get("last_stage")
@@ -589,8 +608,12 @@ class H(BaseHTTPRequestHandler):
                    "uid": self._uid(_qs)}
             _uid = req["uid"]
             if not text:
-                self._send(400, json.dumps({"error": "empty text"}))
-                return
+                # 🔴 2026-12-02：**空 text 不再返回 400。**
+                #
+                #    实测：'   ' 和 '\n\n\n' 都返回 HTTP 400，
+                #    前端会显示「出错了」—— 用户只是多按了空格。
+                #    交给模型正常回应（它会打招呼问要什么），比 400 友好。
+                text = "你好"
             # 🔴 2026-12-01：**双模式切换**
             #
             #    WB_MODE=pure  → 纯模型版（模型自己调工具查数据、自己回答）

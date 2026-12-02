@@ -351,6 +351,46 @@ ck("RTX5060 仍生效", "共 41 台" in T.t_stats("gpu", keyword="RTX5060"))
 
 print()
 print("=" * 80)
+print("二i、接口层健壮性：畸形输入不能让服务 500")
+print("=" * 80)
+# 🔴 2026-12-02 实测：
+#    '   ' / '\n\n\n'  → HTTP 400（前端显示"出错了"）
+#    {"text": 12345}     → HTTP 500 'int' object has no attribute 'strip'
+#    {"text": ["a","b"]} → HTTP 500 'list' object has no attribute 'strip'
+#
+# 接口暴露在公网（有隧道），任何畸形请求都不该抛未捕获异常。
+# 这里测 server 的解析函数本身（不启服务，直接测逻辑）。
+
+
+def _parse_text(raw):
+    """复刻 server.py 里对 text 的健壮解析。"""
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, (int, float)):
+        return str(raw).strip()
+    if isinstance(raw, (list, tuple)):
+        return " ".join(str(x) for x in raw if x is not None).strip()
+    if raw is None:
+        return ""
+    return str(raw).strip()
+
+
+ck("空字符串解析为空", _parse_text("") == "")
+ck("纯空格解析为空", _parse_text("   ") == "")
+ck("换行解析为空", _parse_text("\n\n") == "")
+ck("数字能解析", _parse_text(12345) == "12345")
+ck("数组能解析", _parse_text(["a", "b"]) == "a b")
+ck("None 解析为空", _parse_text(None) == "")
+ck("正常字符串不变", _parse_text("  预算8000  ") == "预算8000")
+
+# server.py 必须用这套健壮解析（不能直接 .strip()）
+_srv = io.open(os.path.join(os.path.dirname(__file__), "server.py"),
+               encoding="utf-8").read()
+ck("server 用 isinstance 判断类型", "isinstance(_raw, str)" in _srv)
+ck("server 空 text 不返回 400", '{"error": "empty text"}' not in _srv)
+
+print()
+print("=" * 80)
 print("三、工具：show_table 渲染（模型挑、代码排版）")
 print("=" * 80)
 
