@@ -60,20 +60,37 @@ print("=" * 80)
 print("二、工具：search_models 查得对")
 print("=" * 80)
 import json as _json
+import re as _re
 
 _r = _json.loads(T.t_search_models(keyword="联想", budget=8000, limit=5))
 ck("有结果", _r.get("total", 0) > 0)
 ck("条数受 limit 限制", len(_r["items"]) <= 5, len(_r["items"]))
 ck("每台有名字和序号", all("name" in x and "n" in x for x in _r["items"]))
-# 🔴 2026-12-01 改判：**url 必须返回**。
-#    原来这里断言"不返回 url"，理由是省 token、防抄错。
-#    实测代价：用户问「要笔记本，预算6500」，模型推了三台，
-#    **三条链接全是同一个** —— 因为工具不给 url，而提示词又要求带链接，
-#    模型只能编，把它记住的那一个套给了所有机型。
-#    不给数据又要求输出，是需求矛盾。url 是事实，必须由代码提供。
-ck("**返回 url**（链接是事实，不能让模型编）",
-   all(x.get("url") for x in _r["items"]),
-   "有 %d 台缺 url" % sum(1 for x in _r["items"] if not x.get("url")))
+# 🔴 2026-12-01：url 曾经必须返回。
+#    当时的问题：工具不给 url，而提示词又要求带链接，
+#    模型只能编 → 三台机器配了同一个链接。不给数据又要求输出，是需求矛盾。
+#
+# 🔴 2026-12-02 改判：**url 改由代码全权负责，工具返回里不再给。**
+#
+#    设计变了：SYS 现在明确要求「正文里不写 URL，只写机型名，
+#    程序会变成可点链接」。模型完全不碰链接，代码在出口统一补。
+#    所以模型拿不到 url 也不会编 —— 它压根不写链接。
+#
+#    实测收益：15 条返回从 4541 字符降到 3711（省 830 字符 ≈ 553 token），
+#    直接反映在每轮耗时上（多工具场景第 4 轮实测 8.2 秒）。
+#
+#    这条测试改成验证「谁负责链接」这个契约：
+ck("工具返回里不给 url（模型不该碰链接）",
+   all("url" not in x for x in _r["items"]),
+   "有 %d 台带了 url" % sum(1 for x in _r["items"] if "url" in x))
+# 而 show_table 必须能补出链接（代码负责）
+T.set_session("urltest")
+T.t_search_models(keyword="联想", budget=8000, limit=5)
+_tbl = T.t_show_table(n=[1, 2, 3])
+_turls = _re.findall(r"\]\((https?://[^)]+)\)", _tbl)
+ck("show_table 由代码补链接", len(_turls) == 3, "%d 个" % len(_turls))
+ck("补出的链接各不相同", len(set(_turls)) == len(_turls),
+   "%d 唯一 / %d 个" % (len(set(_turls)), len(_turls)))
 # 有预算时按贴近预算排，不是给最便宜的
 _prices = [x["price"] for x in _r["items"] if x.get("price")]
 ck("有预算 → 贴近预算排（不是最便宜的）",

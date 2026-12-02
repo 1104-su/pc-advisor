@@ -439,10 +439,21 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
 
     items = []
     for i, o in enumerate(shown, 1):
-        it = {"n": i, "name": o.get("name"), "price": o.get("price"),
+        # 🔴 2026-12-02：**不给 url。**
+        #
+        #    实测 15 条的返回是 4541 字符（约 3027 token），
+        #    其中 url 占 800 字符（18%，约 533 token）。
+        #
+        #    而 SYS 明确要求「正文里不写 URL，只写机型名，程序会变成可点链接」，
+        #    所以模型**不该**用这个字段。
+        #    show_table 渲染表格时从 _last_items() 拿完整对象（含 url），
+        #    不依赖这里的 JSON。
+        #
+        #    省下的 533 token 直接反映在每轮耗时上（第4轮实测 8.2 秒）。
+        it = {"n": i, "name": AP.display_name(o),
+              "price": o.get("price"),
               "cat": AP.CAT_CN.get(o.get("cat") or "", o.get("cat")),
-              "spec": str(o.get("spec") or "")[:60],
-              "url": o.get("url") or ""}
+              "spec": AP._short_spec(o.get("spec"), 60)}
         if with_review:
             dn = o.get("derivedNotes") or []
             it["pro"] = [str(x.get("text")) for x in dn

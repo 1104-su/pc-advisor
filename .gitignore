@@ -122,3 +122,6 @@ tools/agent/train-*.log
 
 # 旧模型 Modelfile 备份（重建用，不进版本库）
 _backup_modelfiles/
+
+# 运行日志（不进版本库）
+logs/
