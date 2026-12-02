@@ -356,9 +356,14 @@ ck("收窄时汇报 dropped_by", bool(_r.get("dropped_by")),
    str(_r.get("dropped_by")))
 
 # ③ stats 同样不许静默归零
-for _kw in ("游戏本", "笔记本", "好一点的显卡"):
+# 🔴 2026-12-02 改判：品类词现在**按品类过滤**（117/110 台），不再退回全库。
+#    原来断言「共 227 台」是因为品类词被忽略；
+#    现在 stats(gpu, keyword='游戏本') 应该只看游戏本（117 台）——
+#    模型传 keyword='gaming' 想表达的就是这个，忽略它等于丢掉意图。
+for _kw, _want in (("游戏本", 117), ("笔记本", 227), ("好一点的显卡", 227)):
     _s = T.t_stats("gpu", keyword=_kw)
-    ck("stats「%s」不归零" % _kw, "共 227 台" in _s or "共 2" in _s, _s[:40])
+    ck("stats「%s」= %d 台" % (_kw, _want),
+       "共 %d 台" % _want in _s, _s[:40])
 ck("stats 匹配不到时说明已忽略", "已忽略" in T.t_stats("gpu", keyword="不存在XYZ"))
 
 # ④ get_model 查不到时给候选或明确指引（不是干巴巴"没找到"）

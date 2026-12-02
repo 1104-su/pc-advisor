@@ -1383,9 +1383,27 @@ def answer(user_text, known=None, asked=None, last_stage=None,
             # 🔴 收集结构化卡片给前端（用户要求：结构化输出由代码做）。
             #    show_table 挑中的机型挂在工具层的 last_picked 上，
             #    这里直接取 —— 不按名字反查池子，准且不会漏。
+            #
+            # 🔴 2026-12-02：**search_models 的结果也收。**
+            #    实测模型常常只调 search_models 就直接用文字推荐，
+            #    不走 show_table → cards 为空 → 前端拿不到结构化数据。
+            #    从 search 的返回里取前几台兜住。
             try:
                 if name == "show_table":
                     for _o in (_TOOL_MOD.get_last_picked() or []):
+                        _c = to_card(_o)
+                        if _c["url"] and not any(c.get("url") == _c["url"]
+                                                 for c in cards):
+                            cards.append(_c)
+                elif name == "search_models" and isinstance(result, str):
+                    _j = json.loads(result)
+                    _by_name = {}
+                    for _o in build_index()["pool"]:
+                        _by_name.setdefault(display_name(_o), _o)
+                    for _it in (_j.get("items") or [])[:5]:
+                        _o = _by_name.get(_it.get("name"))
+                        if _o is None:
+                            continue
                         _c = to_card(_o)
                         if _c["url"] and not any(c.get("url") == _c["url"]
                                                  for c in cards):
@@ -1457,6 +1475,33 @@ def answer(user_text, known=None, asked=None, last_stage=None,
 
     # 出口兜底：清掉任何残留的伪工具调用 XML
     reply = _strip_tool_xml(reply)
+
+    # 🔴 2026-12-02：**推荐了机型但没出表格 → 代码补一个。**
+    #
+    #    实测「预算6000，轻薄本，办公用」：
+    #      模型只调了 search_models，然后在正文里用文字推荐
+    #      （「推荐联想小新 Pro 16 和灵越 14 Plus…」）
+    #      没有调 show_table → cards 为空 → 前端拿不到结构化数据
+    #      → 用户看到一段文字，没有卡片，也点不了对比。
+    #
+    #    回答本身没错，但**用户要的是能看能点的机型清单**。
+    #    代码层兜住：正文里提到了机型、但没出表格 → 用代码渲染一个。
+    if not tables and cards:
+        try:
+            _objs = []
+            for _c in cards:
+                for _o in build_index()["pool"]:
+                    if (o_url := (_o.get("url") or "")).rstrip("/") == \
+                            (_c.get("url") or "").rstrip("/") and o_url:
+                        _objs.append(_o)
+                        break
+            if _objs:
+                tables.append(
+                    __import__("pure_tools").render_table_by_obj(_objs))
+                print("[agent_pure] 模型没出表格，代码补渲染 %d 台"
+                      % len(_objs), flush=True)
+        except Exception:
+            pass
 
     # 🔴 2026-12-02：**统计类回答，模型丢了数字就用工具原文。**
     #

@@ -318,13 +318,40 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
     # ── 关键词 ──
     kw = str(keyword or "").strip()
     if kw:
-        _GENERIC = (
-            "游戏本", "轻薄本", "笔记本", "本子", "笔电", "电脑", "台式机",
-            "台式", "主机", "整机", "机型", "机器", "notebook", "laptop",
-            "gaming", "thin",
-        )
-        if kw.lower().replace(" ", "") in _GENERIC:
-            warnings.append("关键词「%s」是品类词，已忽略（品类用 cat 表达）" % kw)
+        # 🔴 2026-12-02：**品类词填进 keyword 时，转成 cat，而不是忽略。**
+        #
+        #    实测「库里游戏本有多少台」：
+        #      模型传 stats(keyword='gaming')
+        #      → 被当成"品类词，已忽略"
+        #      → 退回全库统计 227 台，还带一条 warning 给用户看
+        #      而用户问的是游戏本，正确答案是 117 台。
+        #
+        #    模型想表达的没错（它要游戏本），只是填错了参数。
+        #    忽略 = 把它的意图丢了。正确做法是**转成 cat**。
+        _CAT_OF_WORD = {
+            "游戏本": "gaming", "电竞": "gaming", "gaming": "gaming",
+            "game": "gaming",
+            "轻薄本": "thin", "轻薄": "thin", "办公本": "thin",
+            "商务本": "thin", "thin": "thin",
+        }
+        _as_cat = _CAT_OF_WORD.get(kw.lower().replace(" ", ""))
+        if _as_cat:
+            if not cat:
+                # ⚠️ 品类过滤已经在前面跑过了，所以这里要**重新应用一次**。
+                #    直接改 cat 变量没用（那段代码已经执行完）。
+                before = len(hit)
+                hit = [o for o in hit if (o.get("cat") or "") == _as_cat]
+                if len(hit) < before:
+                    dropped["cat"] = dropped.get("cat", 0) + (before - len(hit))
+                warnings.append("「%s」是品类，已按品类筛选" % kw)
+            else:
+                warnings.append("「%s」是品类，已有品类条件，忽略" % kw)
+            kw = ""
+        elif kw.lower().replace(" ", "") in (
+                "笔记本", "本子", "笔电", "电脑", "台式机", "台式",
+                "主机", "整机", "机型", "机器", "notebook", "laptop"):
+            # 这些是泛称，池子里全是笔记本 → 等于不限品类
+            warnings.append("关键词「%s」是泛称，已忽略" % kw)
             kw = ""
 
         # 🔴 2026-12-02：**纯数字关键词也忽略。**
@@ -563,11 +590,33 @@ def t_stats(field, keyword=None):
 
     kw = str(keyword or "").strip()
     if kw:
-        # 品类词当关键词没意义（「游戏本」→ 会把统计打成 1 台）
-        _GENERIC = ("游戏本", "轻薄本", "笔记本", "本子", "笔电", "电脑",
-                    "台式机", "台式", "主机", "整机", "机型", "机器")
-        if kw.lower().replace(" ", "") in _GENERIC:
-            note = "（关键词「%s」是品类词，已忽略；按品类统计请用 field=cat）" % kw
+        # 🔴 2026-12-02：**品类词当 keyword 时，按品类过滤，而不是忽略。**
+        #
+        #    实测「库里游戏本有多少台」：
+        #      模型传 stats(field='cat', keyword='gaming')
+        #      —— 它以为 keyword 能筛品类（这个理解是合理的）
+        #      → 原来被当成"品类词，已忽略" → 退回全库 227 台
+        #      → 用户问游戏本，答案给的是全库，还附一条 warning
+        #
+        #    正确做法：把品类词当成「只看这个品类」的过滤条件。
+        _CAT_WORD = {
+            "游戏本": "gaming", "电竞": "gaming", "gaming": "gaming",
+            "game": "gaming",
+            "轻薄本": "thin", "轻薄": "thin", "办公本": "thin",
+            "商务本": "thin", "thin": "thin",
+        }
+        _cw = _CAT_WORD.get(kw.lower().replace(" ", ""))
+        if _cw:
+            before = len(pool)
+            pool = [o for o in pool if (o.get("cat") or "") == _cw]
+            note = "（只看%s）" % AP.CAT_CN.get(_cw, _cw)
+            if len(pool) == before:
+                note = "（库里没有%s）" % AP.CAT_CN.get(_cw, _cw)
+            kw = ""
+        elif kw.lower().replace(" ", "") in (
+                "笔记本", "本子", "笔电", "电脑", "台式机", "台式",
+                "主机", "整机", "机型", "机器"):
+            note = "（「%s」是泛称，按全库统计）" % kw
             kw = ""
         # 🔴 2026-12-02：**纯数字也忽略**（见 t_search_models 里的说明）。
         #    实测 stats(keyword='9000') → 只统计名字含「9000」的 11 台，
