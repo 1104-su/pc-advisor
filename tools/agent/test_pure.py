@@ -245,6 +245,46 @@ ck("SYS 要求追问参数时重新查", "重新查" in AP.SYS)
 ck("SYS 说明表格里没有重量等细节",
    "重量、保修、接口" in AP.SYS or "表格里只有" in AP.SYS)
 
+print()
+print("=" * 80)
+print("二h、数据卫生：链接不串台、撞名能区分、存疑价格有标记")
+print("=" * 80)
+# 🔴 2026-12-02 数据体检发现的三类问题：
+#   ① 两台不同机型共用同一个资讯页链接
+#   ② 同型号不同配置的显示名撞了（表格里两行一样的名字、价格不同）
+#   ③ 同型号同CPU里配置更高反而更便宜（价格来源不同）
+
+_pool = AP.build_index()["pool"]
+
+# ① 链接不串台：同一个 url 不能挂两个不同机型
+from collections import Counter as _C
+_u = _C((o.get("url") or "").rstrip("/") for o in _pool if o.get("url"))
+_dup_url = {u: c for u, c in _u.items() if c > 1}
+ck("没有多台共用同一个链接", not _dup_url,
+   "%d 个重复: %s" % (len(_dup_url), list(_dup_url)[:1]))
+
+# ② 撞名的机型，显示名必须能区分
+from collections import defaultdict as _dd
+_g = _dd(list)
+for _o in _pool:
+    _g[AP.display_name(_o)].append(_o)
+_collide = {k: v for k, v in _g.items() if len(v) > 1}
+_ok = True
+for _k, _v in _collide.items():
+    _names = AP._display_names(_v)
+    if len(set(_names.values())) < len(_v):
+        _ok = False
+ck("撞名的机型 display_names 能区分", _ok,
+   "%d 组撞名" % len(_collide))
+
+# ③ 价格存疑的机型要有标记和理由
+_sus = [o for o in _pool if o.get("priceSuspect")]
+ck("价格存疑机型有理由说明",
+   all(o.get("priceSuspectWhy") for o in _sus),
+   "%d 台存疑" % len(_sus))
+if _sus:
+    _row = T.render_table_by_obj(_sus[:1])
+    ck("表格里显示价格待核", "价格待核" in _row, _row[:60])
 
 print()
 print("=" * 80)

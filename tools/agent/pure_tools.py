@@ -759,9 +759,23 @@ def render_table_by_obj(picked, with_review=False):
     🔴 这就是用户说的「代码只干一件事：把模型的回答加工成结构化数据」。
       模型说"我要这几台" → 代码查回真实数据 → 渲染表格。
       模型不用背 url，代码不会挑错机型。
+
+    🔴 2026-12-02：**名字统一算一遍，撞名的补价格后缀。**
+      库里 5 组机型配置完全相同、名字只差价格尾巴，
+      单独调 display_name 会撞名 —— 表格里两行一模一样的名字、
+      价格不同，用户不知道该选哪台。
     """
     if not picked:
         return ""
+    # 统一算显示名（同批内互不重复）
+    try:
+        _names = AP._display_names(picked)
+    except Exception:
+        _names = {}
+
+    def _nm(o):
+        return _names.get(id(o))
+
     if with_review:
         lines = ["| 机型 | 到手价 | 配置 | 好处 | 短板 |",
                  "|---|---|---|---|---|"]
@@ -771,19 +785,31 @@ def render_table_by_obj(picked, with_review=False):
                           if x.get("kind") == "pro" and x.get("text"))[:60]
             cs = "；".join(str(x.get("text")) for x in dn
                           if x.get("kind") == "con" and x.get("text"))[:60]
-            lines.append(_row(o, ps, cs))
+            lines.append(_row(o, ps, cs, name_override=_nm(o)))
         return "\n".join(lines)
     lines = ["| 机型 | 到手价 | 配置 |", "|---|---|---|"]
     for o in picked:
-        lines.append(_row(o))
+        lines.append(_row(o, name_override=_nm(o)))
     return "\n".join(lines)
 
 
-def _row(o, pro="", con=""):
+def _row(o, pro="", con="", name_override=None):
     # 🔴 2026-12-01：用 display_name，不用原始 name。
     #    原始名字把价格写在括号里（「…/14.6"/¥6299」），
     #    同型号不同版本（触控/非触控）看不出区别 —— 用户实测提出来的。
-    nm = AP.display_name(o).replace("|", "/")
+    #
+    # 🔴 2026-12-02：**支持传入预先算好的名字。**
+    #    库里 5 组机型配置完全相同、名字只差价格尾巴，
+    #    单独调 display_name 会撞名（表格里两行一模一样的名字、价格不同）。
+    #    render_table_by_obj 会先用 AP._display_names(picked) 统一算一遍，
+    #    撞名的补上价格后缀，再传进来。
+    nm = (name_override or AP.display_name(o)).replace("|", "/")
+    # 🔴 2026-12-02：价格存疑的机型加标记。
+    #    实测 6 台「同型号同CPU，配置更高反而更便宜」——
+    #    两条价格来源不同（ZOL 参考价 vs 京东标价），不能直接比。
+    #    不改价格（价格是事实），但要让用户知道这个数可能不准。
+    if o.get("priceSuspect"):
+        nm += " ⚠价格待核"
     u = o.get("url") or ""
     pr = o.get("price")
     # ⚠️ 不要用 [:60] 硬切（会把「100% DCI-P3」切成「100」）

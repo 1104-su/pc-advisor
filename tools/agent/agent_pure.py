@@ -340,6 +340,70 @@ def display_name(o):
     return _insert(size + touch)
 
 
+def _display_names(pool):
+    """给一批机型生成**互不重复**的显示名。
+
+    🔴 2026-12-02 体检发现：库里 5 组机型配置字符串完全相同、
+       名字只差一个价格尾巴（「…/¥9299」），显示名去掉尾巴后就撞了：
+
+         联想拯救者（i714700HX/32G/RTX4060/16.0"）  ¥9799
+         联想拯救者（i714700HX/32G/RTX4060/16.0"）  ¥9299
+
+       用户在表格里看到两行一模一样的名字、价格不同，完全不知道该选哪台。
+       这 5 组是 ZOL 上两个不同商品页（id/url 都不同），
+       可能是不同批次或促销，**不能简单删一条**。
+
+    处理：撞名时补一个区分后缀。
+      优先用价格（用户最关心、最直观）：
+        联想拯救者（i714700HX/32G/RTX4060/16.0"）¥9799
+        联想拯救者（i714700HX/32G/RTX4060/16.0"）¥9299
+      价格也相同时用 url 尾号（极少见）。
+
+    返回 {id(o): 显示名}。
+    """
+    base = {}
+    for o in pool:
+        base[id(o)] = display_name(o)
+
+    # 按名字分组，撞名的补后缀
+    from collections import defaultdict
+    g = defaultdict(list)
+    for o in pool:
+        g[base[id(o)]].append(o)
+
+    out = {}
+    for nm, arr in g.items():
+        if len(arr) <= 1:
+            for o in arr:
+                out[id(o)] = nm
+            continue
+        # 撞名：优先用**配置差异**区分（比价格有用 —— 价格列本来就有）
+        # 实测「联想拯救者（i714700HX/32G/RTX4060/16.0"）」两台，
+        # 名字一样但一台 2T 一台 1T，价格差 500。补硬盘容量最有信息量。
+        specs = [str(o.get("spec") or "") for o in arr]
+        # 从 spec 里提「16G + 2T」这种存储段
+        stor = []
+        for sp in specs:
+            mm = re.search(r"(\d+)\s*G\s*\+\s*(\d+)\s*([TtGg])", sp)
+            stor.append(("%s%s" % (mm.group(2), mm.group(3).upper()))
+                        if mm else "")
+        use_stor = all(stor) and len(set(stor)) == len(stor)
+
+        prices = [o.get("price") for o in arr]
+        price_ok = len({p for p in prices if p}) == len(prices)
+
+        for i, o in enumerate(arr):
+            if use_stor:
+                out[id(o)] = "%s %s" % (nm, stor[i])
+            elif price_ok and o.get("price"):
+                out[id(o)] = "%s ¥%g" % (nm, o["price"])
+            else:
+                u = (o.get("url") or "").rstrip("/")
+                tail = u.rsplit("/", 1)[-1].split(".")[0][-6:] if u else ""
+                out[id(o)] = ("%s #%s" % (nm, tail)) if tail else nm
+    return out
+
+
 def fmt_offer(o, full=False):
     """一台机器 → 一行。full=True 附带优缺点/接口/质保。"""
     bits = [o.get("name") or ""]

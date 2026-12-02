@@ -1106,6 +1106,10 @@ def _pool_to_offer(m, bench):
         # 🔴 这条价格是「平台标价/快照」而不是「到手价」时置 True。
         #    见函数头部的注释 —— 没有这个标记，标价会被当成到手价参与预算判断。
         "priceIsEstimate": price_is_est,
+        # 🔴 2026-12-02：同型号同CPU里「配置更高反而更便宜」的价格标记。
+        #    渲染时表格里加个「价格存疑」提示，让用户知道这个价可能不准。
+        "priceSuspect": bool(m.get("priceSuspect")),
+        "priceSuspectWhy": m.get("priceSuspectWhy") or "",
         # 来源：jd-pool=原京东采集；zol=ZOL 换源（参数更全，价格是快照）
         "origin": "zol" if m.get("source") == "zol" else "jd-pool",
         "hasReview": False,
