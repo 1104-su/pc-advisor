@@ -191,6 +191,32 @@ ck("n='1' 能出表格", "$$TABLE$$" in T.t_show_table(n="1"))
 
 print()
 print("=" * 80)
+print("二f、品牌覆盖：SYS 里不能写死「库里没有哪些牌子」")
+print("=" * 80)
+# 🔴 2026-12-02 实测抓到的真 bug：
+#    SYS 里写着「库里没有 MacBook/ROG/XPS 这类就说没有」——
+#    **那是错的**，库里实际有 11 台 ROG（含 7 台枪神）。
+#    模型照这句话，问「有没有ROG枪神」时 3/3 次都没调工具，
+#    直接答「没有」。用户被明确告知库里有货的机型不存在。
+#
+#    判据：SYS 里不该出现「库里没有 X」这种硬编码的品牌清单
+#    （库会变，写死就会过时）。
+for _bad in ("MacBook/ROG/XPS", "库里没有 MacBook"):
+    ck("SYS 不含过时的品牌清单「%s」" % _bad, _bad not in AP.SYS)
+
+# ROG 确实在库里，且能被查到
+_r = _json.loads(T.t_search_models(keyword="ROG", limit=10))
+ck("ROG 能查到", _r["total"] >= 5, "%d 台" % _r["total"])
+_r = _json.loads(T.t_search_models(keyword="枪神", limit=10))
+ck("枪神能查到", _r["total"] >= 3, "%d 台" % _r["total"])
+# 库里没有的牌子，查出来应该是 0 且带告知
+_r = _json.loads(T.t_search_models(keyword="MacBook", limit=5))
+ck("MacBook 确实不在库", _r["total"] == 227, "忽略关键词后 %d 台" % _r["total"])
+ck("MacBook 有告知被忽略", bool(_r.get("warnings")), str(_r.get("warnings"))[:40])
+
+
+print()
+print("=" * 80)
 print("二c、工具必须对过滤诚实（不能静默缩小世界）")
 print("=" * 80)
 # 🔴 2026-12-01 用户：「要考虑本质，而不是见一个修一个」
