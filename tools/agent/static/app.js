@@ -700,6 +700,63 @@ function ansCard(a){
 }
 
 /* ── 首选卡 ── */
+/* ── pure 版卡片渲染（2026-12-02）────────────────────────────
+   数据来自后端 cards 字段，每个字段都由代码填好：
+     name  显示名（已去价格尾巴；同型号不同版本带「触控版」标记）
+     price 到手价（数字）
+     url   真实链接（代码给的，不是模型编的）
+     spec  配置摘要（安全截断，不切词）
+     cat   品类中文名
+     pro   规格推导的好处（数组，可能为空）
+     con   规格推导的短板（数组，可能为空）
+
+   为什么用卡片不用表格：
+     用户反馈「表格在手机上太挤、五列挤成一坨」。
+     markdown 表格列宽是死的，卡片能自适应。
+   ────────────────────────────────────────────────────────── */
+function cardsHTML(cards){
+  if(!cards || !cards.length) return '';
+  var out = '<div class="mcards">';
+  cards.forEach(function(c){
+    var nm = esc(c.name || '');
+    // 有链接才做成可点；链接由后端保证归属正确
+    var nameHtml = c.url
+      ? '<a class="mc-name" href="'+esc(c.url)+'" target="_blank" rel="noopener">'+nm+'</a>'
+      : '<span class="mc-name">'+nm+'</span>';
+
+    var priceHtml = (c.price != null)
+      ? '<div class="mc-price">¥'+esc(c.price)+'</div>' : '';
+
+    var catHtml = c.cat
+      ? '<span class="mc-cat">'+esc(c.cat)+'</span>' : '';
+
+    var specHtml = c.spec
+      ? '<div class="mc-spec">'+esc(c.spec)+'</div>' : '';
+
+    // 好处/短板：只在有内容时才出这一块
+    var notes = '';
+    if((c.pro||[]).length){
+      notes += '<div class="mc-notes mc-pro">'
+        + c.pro.map(function(x){return '<div>'+esc(x)+'</div>'}).join('')
+        + '</div>';
+    }
+    if((c.con||[]).length){
+      notes += '<div class="mc-notes mc-con">'
+        + c.con.map(function(x){return '<div>'+esc(x)+'</div>'}).join('')
+        + '</div>';
+    }
+
+    out += '<div class="mcard">'
+      + '<div class="mc-head">' + nameHtml + catHtml + '</div>'
+      + priceHtml
+      + specHtml
+      + notes
+      + '</div>';
+  });
+  out += '</div>';
+  return out;
+}
+
 function card(top){
   var tags='<div class="tags">';
   // 2026-11-16：去掉「仅参数」标记（暴露"有没有人写过"）。
@@ -873,6 +930,24 @@ function render(d){
     if(stage==='followup'&&(d.outside||[]).length){
       h+='<div class="warnbar">提到了库里没有的机型：'+esc(d.outside.join('、'))+'，没有拿别的机器顶替。</div>';
     }
+
+  } else if(d.cards && d.cards.length){
+    /* 🔴 2026-12-02：**pure 版走卡片渲染，不再解析 markdown 表格。**
+       背景：后端 /api/chat 现在返回结构化 cards
+       （name/price/url/spec/cat/pro/con，全部由代码填，模型只挑第几台）。
+       前端直接渲染数据，不用再 parseReply 去解析 markdown 表格。
+
+       为什么改：用户反馈「表格在手机上太挤、五列挤成一坨」。
+       markdown 表格是死的（列宽固定），卡片能自适应宽度。 */
+    h = cardsHTML(d.cards);
+    // 模型的说明文字（评价/理由）接在卡片后面。
+    // 注意：后端已经去掉了"表格后面重复列同一批机型"的段落。
+    var prose = parseReply(d.reply || '');
+    // 如果 reply 主体就是那张表（旧格式），别重复显示
+    if(prose && prose.html && !/^\s*\|/.test(String(d.reply||'').trim())){
+      h += '<div class="cards-prose">' + prose.html + '</div>';
+    }
+    h += chipBox('接着问','',['屏幕怎么样','保修几年','有多重','换一台'],d.slots,d.asked);
 
   } else {
     var k=d.kernel||{}, ranked=(k.ranked||[]).slice(0,3), top=ranked[0], a=d.answer;
