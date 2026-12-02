@@ -60,7 +60,19 @@ OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 MODEL = os.environ.get("MODEL", "route-v10-q8")
 NUM_CTX = int(os.environ.get("WB_NUM_CTX", "8192"))
 NUM_PREDICT = int(os.environ.get("WB_NUM_PREDICT", "180"))
-NUM_PREDICT_LIST = int(os.environ.get("WB_NUM_PREDICT_LIST", "900"))
+# 🔴 2026-12-02：**900 降到 600。**
+#
+#    实测今天的 64 条日志：
+#      回答 token 中位 160 / 90 分位 400 / 最大 400
+#      上限 600 一条都不会截断。
+#
+#    而 900 让模型有机会生成 456 字的废话 ——
+#    「预算9000」那条最后一轮生成了 456 字，花了 9.5 秒，
+#    整条请求 30 秒。生成速度约 48 token/秒，多生成 200 token 就是多 4 秒。
+#
+#    表格是代码渲染的，不占模型输出，所以收紧上限不影响表格长度。
+#    需要更长时用环境变量 WB_NUM_PREDICT_LIST 覆盖。
+NUM_PREDICT_LIST = int(os.environ.get("WB_NUM_PREDICT_LIST", "600"))
 
 # ══════════════════════════════════════════════════════════════════
 # 提示词
@@ -119,9 +131,18 @@ SYS = """你是电脑选机助手。回答只用工具查到的数据，不凭�
 
 **库里的品牌**（问「有没有X」时用 search_models 查，不要直接答没有）：
 联想 / 华硕 / 惠普 / 机械革命 / 戴尔 / 荣耀 / 华为 / 微星 / 小米 /
-七彩虹 / 宏碁 / 雷神 / 神舟 / ROG / 外星人 等，共 227 台。
-其中 ROG 有 11 台（含枪神系列 7 台），外星人也有。
+七彩虹 / 宏碁 / 雷神 / 神舟 / ROG / 外星人 等。
 苹果 MacBook 确实没有。
+
+🔴 **「有没有某型号」一律先 search_models 查，不要凭印象下结论。**
+   实测教训：
+     · 问「有没有ROG枪神」，模型答「没有，枪神是机械革命的系列」
+       —— 完全编的。库里 ROG 枪神有 7 台，机械革命没有「枪神」系列。
+     · 问「有外星人吗」，模型把 ROG 的台数套给外星人
+       —— 因为上一版 SYS 在这里写了「ROG 有 11 台」，它抄错了对象。
+
+   所以这里**只列品牌名，不写任何台数**：台数必须现查。
+   给模型一个可抄的数字，它就会抄到错的对象上。
 
 **口径**：京东价=到手价（含国补），ZOL价=平台标价，别混着说。
 
@@ -1395,7 +1416,20 @@ def answer(user_text, known=None, asked=None, last_stage=None,
                 msgs.append({"role": "tool", "content": str(result)[:8000],
                              "tool_name": name})
             else:
-                msgs.append({"role": "tool", "content": str(result)[:8000],
+                # 🔴 2026-12-02：**工具返回后明确要求简洁。**
+                #
+                #    实测「9000元预算，打游戏」：
+                #      search_models 返回 15 台后，模型写了一篇 727 字的清单
+                #      （「这 15 台都是…前五台是：1. 天选7…2. …」），
+                #      单轮 15.8 秒，整条请求 30 秒。
+                #
+                #    而 SYS 里明明写了「不要在正文里重复列清单」。
+                #    模型不总听，所以在工具返回这一条消息上再提一次 ——
+                #    这个位置离生成最近，比 SYS 里的远处规则有效。
+                _tip = ("（提示）数据已给到。请用一两句话回答，"
+                        "不要把这批机型再逐条列一遍 —— 用户要看清单会调表格。")
+                msgs.append({"role": "tool",
+                             "content": str(result)[:8000] + "\n\n" + _tip,
                              "tool_name": name})
         npred = NUM_PREDICT_LIST
     else:
