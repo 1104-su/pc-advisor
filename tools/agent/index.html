@@ -8,16 +8,19 @@
 </head>
 <body>
 
+<!-- 键盘用户的第一个 Tab 落点：跳过左侧会话栏，直达对话内容 -->
+<a class="skip-link" href="#stream">跳到主要内容</a>
+
 <!-- ════════════════════════════════════════════════════════════════
      对话页 v2 —— 与向导页完全同风格的卡片式布局
      ════════════════════════════════════════════════════════════════ -->
 
 <!-- 左侧会话栏（结构不变，样式走 style.css 新 token） -->
 <button id="sideBtn" class="side-btn" title="对话记录" aria-label="对话记录">☰</button>
-<aside class="side" id="side">
+<aside class="side" id="side" aria-label="对话记录">
   <div class="side-top">
     <button id="newChat" class="new-chat">
-      <span class="nc-plus">＋</span><span class="nc-text">新对话</span>
+      <span class="nc-plus" aria-hidden="true">＋</span><span class="nc-text">新对话</span>
     </button>
   </div>
   <div class="sess-list" id="sessList">
@@ -25,11 +28,11 @@
   </div>
   <div class="side-foot">对话只存在这台电脑上，不上传</div>
 </aside>
-<div class="side-mask" id="sideMask"></div>
+<div class="side-mask" id="sideMask" aria-hidden="true"></div>
 
 <!-- 刷新面板（结构不变） -->
-<div id="rfPanel" class="rf-panel" hidden>
-  <div class="rf-h"><b>刷新数据</b><button id="rfClose" class="rf-x" title="关闭">✕</button></div>
+<div id="rfPanel" class="rf-panel" role="dialog" aria-label="刷新数据" hidden>
+  <div class="rf-h"><b>刷新数据</b><button id="rfClose" class="rf-x" title="关闭" aria-label="关闭刷新面板">✕</button></div>
   <div class="rf-body">
     <div id="rfChoices"></div>
     <div id="rfProg" class="rf-prog" hidden>
@@ -42,18 +45,18 @@
 </div>
 
 <!-- 主区域：向导风格的居中卡片流 -->
-<main class="app" id="app">
+<main class="app" id="app" aria-label="选机对话">
   <section class="chat">
 
     <!-- 顶栏：状态 + 刷新（向导风的细条） -->
     <header class="topbar">
-      <span class="live"><i class="dot" id="dot"></i><span id="stx">连接中</span><span id="pool" class="pool-pill">库内 — 台</span></span>
+      <span class="live"><i class="dot" id="dot" aria-hidden="true"></i><span id="stx" role="status">连接中</span><span id="pool" class="pool-pill">库内 — 台</span></span>
       <span class="topbar-right">
-        <button id="rfBtn" class="rf" title="重新抓取数据并交叉验证">↻ 刷新</button>
+        <button id="rfBtn" class="rf" title="重新抓取数据并交叉验证" aria-label="重新抓取数据并交叉验证">↻ 刷新</button>
       </span>
     </header>
 
-    <div class="stream" id="stream">
+    <div class="stream" id="stream" tabindex="-1">
       <div class="hero" id="hero">
         <div class="eyebrow">选机助手 · 对话模式</div>
         <h1>说清楚预算和用途，<br>我告诉你<em>具体买哪一台</em>。</h1>
@@ -65,12 +68,12 @@
         <div class="acts" id="acts"></div>
 
         <div class="wizard-entry" onclick="location.href='/wizard.html'">
-          <div class="we-emoji">🧭</div>
+          <div class="we-emoji" aria-hidden="true">🧭</div>
           <div class="we-main">
             <div class="we-title">向导模式</div>
             <div class="we-desc">不想打字？一步步点选项，引导你说清需求</div>
           </div>
-          <div class="we-arrow">→</div>
+          <div class="we-arrow" aria-hidden="true">→</div>
         </div>
       </div>
     </div>
@@ -81,6 +84,7 @@
       <div class="chips" id="demoChips"></div>
       <div id="offlineSlot"></div>
       <div class="field">
+        <label class="sr-only" for="inp">描述你的用途和预算</label>
         <textarea id="inp" rows="1" placeholder="比如：学设计的，预算 5100，要带去教室"></textarea>
         <button id="send">发送</button>
       </div>
@@ -93,19 +97,19 @@
   </section>
 
   <!-- 右侧数据概览（结构不变） -->
-  <aside class="rail" id="rail">
+  <aside class="rail" id="rail" aria-label="数据概览">
     <div class="rail-hd" id="railHd">
-      <button id="railBtn" title="收起侧边栏" aria-label="收起侧边栏">›</button>
+      <button id="railBtn" title="收起侧边栏" aria-label="收起数据概览">›</button>
       <b>数据概览</b>
     </div>
     <div id="railBody">
       <div id="railNow" class="nowbox"></div>
     </div>
-    <button id="railTab" class="railTab" title="展开数据概览">数据概览</button>
+    <button id="railTab" class="railTab" title="展开数据概览" aria-label="展开数据概览">数据概览</button>
   </aside>
 </main>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="static/app.js"></script>
 <script src="static/sessions.js"></script>

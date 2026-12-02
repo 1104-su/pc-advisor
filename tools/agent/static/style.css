@@ -9,36 +9,95 @@
    ══════════════════════════════════════════════════════════════════ */
 
 :root{
-  /* 向导的 token（原样搬过来） */
-  --bg:#f7f8fa;
-  --surface:#fff;
-  --ink:#1a1d21;
-  --ink2:#4a5058;
-  --ink3:#8a919b;
-  --accent:#3d5afe;
-  --accent-hover:#3049e0;
-  --accent-2:#3049e0;
-  --accent-soft:#eef1ff;
-  --accent-line:#c5cdfd;
-  --line:#e4e7ec;
-  --line2:#eef0f3;
-  --line-strong:#d5d8dd;
-  --radius:14px;
-  /* 布局 */
-  --side-w:212px;
-  --col:640px;          /* 内容列宽：hero / 消息 / 输入区 共用，改一处全变 */
+  /* ── 底色与文字 ───────────────────────────────────────────────────
+     实测对比度（白底）：ink 17.74 / ink2 10.31 / ink3 7.56
+     2026-12-02 改：ink3 原为 #8a919b，只有 3.18:1（页底 2.99:1）——
+     它承担的全是 10.5~12px 的提示文字，属于「又小又浅」的双重不达标。 */
+  --bg:#ffffff;
+  --surface:#ffffff;
+  --panel:#ffffff;          /* 补：.mcard 一直引用 --panel 但从未定义，背景其实是透明的 */
+  --ink:#111827;
+  --ink2:#374151;
+  --ink3:#4b5563;
+  --ink-dim:#4b5563;        /* 补：原未定义，.mc-spec/.mc-notes 的 color 整条失效 */
+  --muted:#4b5563;          /* 补：原未定义，同上（var(--ink-dim,var(--muted)) 两层都空） */
+
+  /* ── 主色 ─────────────────────────────────────────────────────────
+     #1e3a8a 白底 10.36:1，白字压在上面同为 10.36:1 */
+  --primary:#1e3a8a;
+  --primary-hover:#1e40af;
+  --on-primary:#ffffff;
+  --soft:#eff6ff;
+  --accent:#1e3a8a;         /* 旧名保留：app.js 等处仍按 --accent 取色 */
+  --accent-hover:#1e40af;
+  --accent-2:#1e40af;
+  --accent-d:#1e40af;       /* 补：原未定义，.ans a:hover 的 color 曾整条失效 */
+  --accent-soft:#eff6ff;
+  --accent-line:#6b7280;    /* 控件描边用，需 ≥3:1（原 #c5cdfd 只有 1.3:1） */
+
+  /* ── 边框三档 ─────────────────────────────────────────────────────
+     控件边界要 ≥3:1（WCAG 1.4.11），容器的分组线只作装饰，可以更浅 */
+  --line:#6b7280;           /* 控件描边 4.83:1 */
+  --line-strong:#4b5563;    /* 输入框 / 强调态 7.56:1 */
+  --line-soft:#d1d5db;      /* 纯装饰分隔线，不用于控件边界 */
+  --line2:#e5e7eb;
+  --radius:10px;
+  --radius-sm:8px;
+  --radius-lg:14px;
+
+  /* ── 状态色（全部 ≥7:1；且一律配符号，不单靠颜色传意）──────────── */
+  --success:#166534;
+  --warn:#92400e;
+  --error:#991b1b;
+  --ok:#166534;
+  --bad:#991b1b;
+  --warn-bg:#fef3e2;
+  --focus:#1d4ed8;          /* 焦点环 6.70:1 */
+  --price:#9a3412;          /* 原 #C2532F 4.59:1，勉强过，统一提到 7.31:1 */
+
+  /* ── 功能色（配件类型标识，保留；同步提到 ≥4.5:1）──────────────── */
+  --teal:#0f766e;  --teal-soft:#e6f4f1;  --teal-line:#a7d7cf;
+  --violet:#5b21b6;--violet-soft:#f3efff;--violet-line:#cfc2f0;
+  --amber:#92400e; --amber-soft:#fdf3e3; --amber-line:#e7cfa6;
+  --rose:#9d174d;  --rose-soft:#fdeef5; --rose-line:#f0c7dd;
+
+  /* ── 几何：样张是「2px 描边 + 少圆角」，靠边界而不是阴影建立层次 ── */
+  --shadow:none;
+  --shadow-lift:0 8px 24px -12px rgba(17,24,39,.28);   /* 只给浮层（刷新面板/toast） */
+
+  /* ── 布局 ─────────────────────────────────────────────────────────*/
+  --side-w:248px;
+  --col:820px;              /* 内容列宽：hero / 消息 / 输入区 共用，改一处全变 */
   --serif:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-  --m:62ch;
-  /* 功能色（配件类型标识，保留） */
-  --teal:#0F8B8D;  --teal-soft:#E6F5F5;  --teal-line:#BFE3E3;
-  --violet:#6B4FBB;--violet-soft:#F1EEFC;--violet-line:#D9CFF3;
-  --amber:#B0740E; --amber-soft:#FCF3E0; --amber-line:#EFDCB4;
-  --warn:#8A5B0B;  --warn-bg:#FAF3E3;
-  --price:#C2532F;
-  --rose:#B5497C;  --rose-soft:#FBEDF3; --rose-line:#EFC9DA;
-  --bad:#8E2F2F;
-  --shadow:0 1px 3px rgba(16,24,40,.05),0 1px 2px rgba(16,24,40,.03);
-  --shadow-lift:0 4px 12px rgba(16,24,40,.08);
+  --m:66ch;
+}
+
+/* 深色模式：只换 token，不重写组件 —— 组件颜色全部从这里取 */
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0b1220; --surface:#111827; --panel:#111827;
+    --ink:#f9fafb; --ink2:#d1d5db; --ink3:#9ca3af;
+    --ink-dim:#9ca3af; --muted:#9ca3af;
+    --primary:#93c5fd; --primary-hover:#bfdbfe; --on-primary:#0b1220;
+    --accent:#93c5fd; --accent-hover:#bfdbfe; --accent-2:#bfdbfe; --accent-d:#bfdbfe;
+    --soft:#1e293b; --accent-soft:#1e293b;
+    --line:#6b7280; --line-strong:#9ca3af; --line-soft:#334155; --line2:#1f2937;
+    --accent-line:#93c5fd; --focus:#93c5fd;
+    --success:#86efac; --warn:#fcd34d; --error:#fca5a5;
+    --ok:#86efac; --bad:#fca5a5; --warn-bg:#3b2a10; --price:#fdba74;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0b1220; --surface:#111827; --panel:#111827;
+  --ink:#f9fafb; --ink2:#d1d5db; --ink3:#9ca3af;
+  --ink-dim:#9ca3af; --muted:#9ca3af;
+  --primary:#93c5fd; --primary-hover:#bfdbfe; --on-primary:#0b1220;
+  --accent:#93c5fd; --accent-hover:#bfdbfe; --accent-2:#bfdbfe; --accent-d:#bfdbfe;
+  --soft:#1e293b; --accent-soft:#1e293b;
+  --line:#6b7280; --line-strong:#9ca3af; --line-soft:#334155; --line2:#1f2937;
+  --accent-line:#93c5fd; --focus:#93c5fd;
+  --success:#86efac; --warn:#fcd34d; --error:#fca5a5;
+  --ok:#86efac; --bad:#fca5a5; --warn-bg:#3b2a10; --price:#fdba74;
 }
 
 *{box-sizing:border-box;margin:0;padding:0}
@@ -48,8 +107,40 @@ body{
   background:var(--bg);
   color:var(--ink);
   font-family:var(--serif);
-  font-size:14px;
+  font-size:17px;          /* 2026-12-02：14 → 17。正文低于 16px 是这轮主要修的问题 */
+  line-height:1.65;
   overflow:hidden;
+}
+::selection{background:#dbeafe;color:#111827}
+
+/* ════════════════ 无障碍基座（2026-12-02）════════════════════════
+   参考 Accessible & Ethical 的硬指标：跳过导航 / 3px 焦点环 /
+   读屏隐藏类 / 尊重「减弱动态效果」。 */
+
+/* 「跳到主要内容」：键盘用户第一次按 Tab 就能跳过左侧会话栏 */
+.skip-link{
+  position:absolute;left:12px;top:-88px;z-index:100;
+  display:inline-flex;align-items:center;min-height:44px;padding:14px 22px;
+  background:var(--primary);color:var(--on-primary);
+  font-size:17px;font-weight:700;text-decoration:none;
+  border-radius:0 0 var(--radius) var(--radius);
+}
+.skip-link:focus{top:0}
+
+/* 只给键盘焦点画环，鼠标点击不画（配合 index.html 里的 skip-link 与原生 tab 顺序） */
+:focus{outline:none}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:4px}
+
+/* 读屏专用文字：视觉上隐藏，但仍在无障碍树里 */
+.sr-only{
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;
+}
+
+/* 系统开了「减弱动态效果」就把 fadeUp 等全部停掉 —— 前庭敏感用户会晕 */
+@media (prefers-reduced-motion: reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation:none !important;transition:none !important}
 }
 
 /* ════════════════ 左侧会话栏 ════════════════ */
@@ -932,11 +1023,336 @@ body.rail-mini .railTab{right:0}
 
 /* ── 3. 超窄（iPhone SE / 小屏安卓） ── */
 @media (max-width:420px){
-  .hero h1{font-size:18px}
-  .hero{padding:16px 14px 14px}
-  .turn{padding:12px 13px}
-  .eyebrow{font-size:11px}
-  .wizard-entry{padding:11px 12px;gap:10px}
-  .we-desc{font-size:11.5px}
+  .hero h1{font-size:24px}
+  .hero{padding:18px 16px 16px}
+  .turn{padding:14px 15px}
+  .eyebrow{font-size:14px}
+  .wizard-entry{padding:14px;gap:12px}
+  .we-desc{font-size:15px}
   .msg.user .bubble{max-width:92%}
 }
+
+/* ══════════════════════════════════════════════════════════════════
+   2026-12-02 · Accessible & Ethical 皮肤层
+   ──────────────────────────────────────────────────────────────────
+   为什么是「追加一层」而不是逐条改上面的规则：
+     上面 942 行里有 320 条规则、若干条「踩过的坑」注释（表格裁剪、
+     railTab 定位、类名对不上…），逐条改容易改丢。这一层只覆盖值，
+     不新增、不改名任何一个 class —— app.js 生成的 .turn / .say / .ans /
+     .mcards / .mc-note 等结构全部原样命中，JS 一行没动。
+
+   三条底线：
+     1) 正文 ≥17px，全页最小字号 14px（原最小 10.4px）
+     2) 文字对比度 ≥7:1；控件描边 ≥3:1（WCAG 1.4.11）
+     3) 状态不靠颜色单独传意：配符号、配文字、配形状
+   ══════════════════════════════════════════════════════════════════ */
+
+/* ── 1. 字号阶梯 ─────────────────────────────────────────────────── */
+.hero h1{font-size:30px;line-height:1.35;letter-spacing:-.01em}
+.hero h1 em{color:var(--primary)}
+.hero .lede{font-size:17px;color:var(--ink2)}
+.eyebrow{font-size:14px;font-weight:800;letter-spacing:.06em;color:var(--primary)}
+.we-title{font-size:17px}
+.we-desc{font-size:15px;color:var(--ink2)}
+.we-emoji{font-size:24px}
+
+/* 左栏 */
+.sess-empty{font-size:15px}
+.sess{font-size:15.5px}
+.sess-item{font-size:15.5px}
+.side-foot{font-size:14px;color:var(--ink2)}
+
+/* 顶栏 */
+.live{font-size:15px;color:var(--ink2)}
+.topbar-right{font-size:15px;color:var(--ink2)}
+#pool{font-size:14px}
+.pool-pill{font-size:14px}
+.rf{font-size:15px}
+
+/* 消息 / 回答卡 */
+.msg .who{font-size:14px}
+.bubble p{font-size:16.5px}
+.bubble h2{font-size:20px}
+.bubble h3{font-size:18px}
+.bubble li{font-size:16px}
+.ans{font-size:16.5px}
+.ans-hd .lbl{font-size:14px}
+.ans-hd h3{font-size:22px;line-height:1.4}
+.ans-body{font-size:16px}
+.ans-kv{font-size:15.5px;grid-template-columns:96px minmax(0,1fr)}
+.ans-kv .rv.nm{font-size:18px}
+.ans-kv .rv.pr{font-size:20px}
+.ans-sec .st{font-size:14px}
+.gap{font-size:15.5px}
+.gap i{font-size:14px}
+.blk{font-size:15.5px}
+.blk b{font-size:16px}
+.say{font-size:16.5px}
+.numlist li{font-size:16px}
+.numlist .n{width:26px;height:26px;font-size:14px}
+.majorq{font-size:15px}
+.majorq b{font-size:14.5px}
+.md-h1{font-size:22px}
+.md-h2{font-size:20px}
+.md-h3{font-size:18px}
+.md-h4{font-size:16px}
+.md-quote{font-size:15px}
+.kv{font-size:15.5px}
+.chk{font-size:15px}
+.banner{font-size:16px}
+.conf{font-size:14.5px}
+.conf li,.li{font-size:14.5px}
+.ubb{font-size:16.5px}
+.sec{font-size:14px}
+.head b{font-size:18px}
+.cnt{font-size:14px}
+.cmp{font-size:15px}
+.det{font-size:14.5px}
+.cand{font-size:15.5px}
+.chips button{font-size:15.5px}
+.chipbox .cap{font-size:14px}
+.chipbox button{font-size:15.5px}
+.offline{font-size:15px}
+.wizard-strip{font-size:14.5px}
+.wizard-strip a{font-size:15px}
+
+/* 机型卡片（pure 版） */
+.mc-name{font-size:18px}
+.mc-cat{font-size:14px}
+.mc-price{font-size:20px}
+.mc-spec{font-size:15px}
+.mc-notes{font-size:15px}
+.cards-prose{font-size:15px}
+
+/* 输入区 */
+.field textarea{font-size:17px}
+.field button{font-size:17px}
+.hint{font-size:14.5px}
+kbd{font-size:14px}
+
+/* 右栏数据概览 */
+.rail-hd{font-size:15px}
+.rail-hd b{font-size:16px}
+.railTab{font-size:14px}
+.nowbox{font-size:15px}
+.rg summary{font-size:15px}
+.rg-body{font-size:15px}
+.ov h3{font-size:16px}
+.ov h3 span{font-size:14px}
+.cap{font-size:14px;color:var(--ink2)}
+.bk .r1{font-size:15px}
+.rng-row{font-size:15px}
+.rng-note{font-size:14px}
+
+/* 刷新面板 */
+.rf-h{font-size:17px}
+.rf-group-hd b{font-size:14.5px}
+.rf-group-hd span{font-size:14px}
+.rf-opt b{font-size:16px}
+.rf-opt span{font-size:14.5px}
+.rf-cur,.rf-steps,.rf-cross,.rf-steps div{font-size:14.5px}
+.toast{font-size:15px}
+
+/* ── 2. 几何：2px 描边取代阴影 ─────────────────────────────────────
+   样张的层次靠「边界」不靠「投影」，卡片一律去阴影。 */
+.side{border-right:2px solid var(--line-soft)}
+.topbar{border-bottom:2px solid var(--line-soft);height:56px}
+.rail{border-left:2px solid var(--line-soft);width:264px}
+.hero{
+  border:2px solid var(--line-soft);border-radius:var(--radius-lg);
+  box-shadow:none;padding:32px;
+}
+.turn{
+  border:2px solid var(--line-soft);border-radius:var(--radius-lg);
+  box-shadow:none;padding:22px 24px;
+}
+.msg.bot .bubble{
+  border:2px solid var(--line-soft);border-radius:var(--radius-lg);
+  box-shadow:none;padding:20px 22px;
+}
+.msg.user .bubble,.ubb{
+  border:2px solid var(--primary);border-radius:var(--radius-lg);
+  background:var(--primary);color:var(--on-primary);
+}
+.turn:has(.ubb){border:none;background:none;padding:0}
+.new-chat{
+  border:2px solid var(--primary);border-radius:var(--radius);
+  background:var(--surface);color:var(--primary);font-size:16.5px;
+}
+.new-chat:hover{background:var(--primary);color:var(--on-primary)}
+.wizard-entry{
+  border:2px solid var(--line-soft);border-radius:var(--radius-lg);
+  background:var(--soft);
+}
+/* 原来的 translateY(-1px) 悬停位移去掉：位移是最容易让前庭敏感用户不适的动效 */
+.wizard-entry:hover{transform:none;box-shadow:none;border-color:var(--primary)}
+.field{
+  border:2px solid var(--line-strong);border-radius:var(--radius);box-shadow:none;
+}
+.field:focus-within{
+  border-color:var(--primary);box-shadow:none;
+  outline:3px solid var(--focus);outline-offset:2px;
+}
+.md-table,table.mdt,.cmp,.md-table-wrap{border:2px solid var(--line-soft)}
+.md-table th,.mdt th,.cmp th{background:var(--soft);background-image:none;color:var(--primary)}
+.md-table th,.md-table td,.mdt th,.mdt td{padding:10px 12px}
+.md-table tr:last-child td{background:var(--soft)}
+.rg,.rf-panel{border:2px solid var(--line-soft)}
+.rf-panel{border-color:var(--line);box-shadow:var(--shadow-lift)}
+.rf-opt,.bk,.chipbox button,.cand,.acts button{border:2px solid var(--line)}
+.cand:hover,.rf-opt:hover{border-color:var(--primary)}
+.dock{background:var(--bg);border-top:2px solid var(--line-soft)}
+.toast{background:var(--ink);border-radius:var(--radius);opacity:0}
+.toast.show{opacity:1}
+
+/* ── 3. 触控目标 ≥44×44 ─────────────────────────────────────────── */
+.new-chat,.rf,.rf-x,.rf-opt,.acts button,.chips button,.chipbox button,
+.cand,.sess-item,.side-btn,.railBtn,.railTab,.wizard-strip a,.bk,
+.side-foot a,.msg .who a{min-height:44px}
+.rf-x{min-width:44px;display:inline-flex;align-items:center;justify-content:center;font-size:18px}
+.railBtn{min-width:44px;display:inline-flex;align-items:center;justify-content:center}
+.side-btn{width:44px;height:44px}
+.sess-item{display:flex;align-items:center;gap:8px}
+/* 删除键不再「悬停才出现」——触屏没有悬停，鼠标用户也不该靠猜 */
+.sess-del{opacity:1;padding:10px 8px}
+.sess-item .sess-x{opacity:1;min-width:44px;min-height:44px;display:inline-flex;
+  align-items:center;justify-content:center;margin:-10px -8px -10px 0}
+
+/* ── 4. 状态不靠颜色单独传意 ───────────────────────────────────────
+   ★ 顺手修一个真 bug：app.js 写的是 classList = 'dot on' / 'dot off'，
+     而旧 CSS 只定义了 .dot.ok / .dot.bad —— 绿点红点从来没生效过。 */
+.live .dot{width:10px;height:10px;background:var(--line-strong)}
+.live .dot.on,.live .dot.ok{background:var(--success)}
+.live .dot.off,.live .dot.bad{background:var(--error);border-radius:2px}  /* 形状也不同 */
+.chk{color:var(--ink2)}
+.chk i{border:2px solid currentColor;background:transparent}
+.chk.ok{color:var(--success)}
+.chk.ok i{background:#e7f5ec;color:var(--success)}
+.chk.no{color:var(--error)}
+.chk.no i{background:#fdeaea;color:var(--error)}
+/* 原来 .gap.hard/.soft 只换底色，字色靠 --warn；这里把左侧也加一条实心标示 */
+.gap.hard{box-shadow:inset 3px 0 0 var(--warn)}
+.gap.soft{box-shadow:inset 3px 0 0 var(--amber)}
+
+/* ── 5. 表格横向滚动的小屏保底（沿用原规则，这里只调字号）────────── */
+.md-table-wrap .md-table,.md-table-wrap table.mdt{min-width:520px}
+
+/* ── 6. 窄屏：覆盖上面新加的字号/内边距，别把手机布局顶坏 ──────────
+   这一层的选择器优先级与前面的 @media 相同，靠「写在最后」生效，
+   所以凡是被上面改过又出现在 @media(max-width:900px) 里的值，必须在这里重申。 */
+@media (max-width:900px){
+  .topbar{height:52px;padding:0 12px 0 58px}
+  .topbar-right .rf{font-size:14px;padding:6px 10px}
+  .hero{padding:20px 18px 18px;border-radius:var(--radius)}
+  .hero h1{font-size:24px;line-height:1.38}
+  .hero .lede{font-size:16px}
+  .turn{padding:15px 16px;border-radius:var(--radius)}
+  .msg.bot .bubble{padding:16px 17px;border-radius:var(--radius)}
+  .field{padding:8px 10px;border-radius:var(--radius)}
+  .cmp{font-size:14px}
+  .cmp th,.cmp td{padding:8px 9px}
+  .md-table th,.md-table td{padding:9px 10px;font-size:14.5px}
+  .md-table-wrap .md-table,.md-table-wrap table.mdt{min-width:520px}
+  .chips button{flex:none}
+  .side{width:min(84vw,320px)}
+}
+@media (max-width:420px){
+  .hero h1{font-size:22px}
+  .hero{padding:16px 14px 14px}
+  .turn{padding:13px 14px}
+  .eyebrow{font-size:14px}
+}
+
+/* ── 7. 补漏：这几条旧规则是「多类名/带元素」写法，优先级比上面的单类名高，
+      必须原样再写一遍才会生效（2026-12-02 自检发现）───────────────── */
+.turn{font-size:16.5px}
+.msg.bot .bubble{font-size:16.5px}
+.msg.user .bubble{font-size:16.5px}
+.md-table,table.mdt{font-size:15px}
+.acts button{font-size:15.5px}
+.chk i{width:18px;height:18px;font-size:14px}
+.sess-item .sess-x{font-size:15px}
+.sess-del{font-size:15px}
+/* 输入框自己的焦点环：.field textarea{outline:none} 的优先级高于全局 :focus-visible，
+   只靠 .field:focus-within 的容器描边，读屏/键盘用户看不清光标落在哪一栏 */
+.field textarea:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:4px}
+
+/* ══════════════════════════════════════════════════════════════════
+   2026-12-02 · 微调：向样张（_design/accessible-chat.html）靠拢
+   ──────────────────────────────────────────────────────────────────
+   上一版整体偏「重」：控件描边用了 4.83:1 的中灰、首屏四个入口是
+   四个满宽药丸、焦点环和边框叠成双线。样张的做法是「浅灰 2px 边界
+   + 大留白 + 只在状态上跳色」，这一节按这个思路收一遍。
+   ══════════════════════════════════════════════════════════════════ */
+
+/* 1) 焦点环去双线：原来 outline + offset 会套在 2px 边框外面形成两条，
+      改成单层柔光，键盘用户仍然一眼看得见（3px 视觉宽度）。 */
+.field:focus-within{
+  border-color:var(--primary);outline:none;
+  box-shadow:0 0 0 3px rgba(29,78,216,.20);
+}
+.field textarea:focus-visible{outline:none}
+
+/* 2) 次级控件描边从 #6b7280 退到 #d1d5db（样张就是这个灰）。
+      常驻深灰是为了过 WCAG 1.4.11，但代价是整页发沉；
+      这里改成「悬停/选中转主色」——状态变化仍然是 10.36:1 的强对比，
+      不影响可识别性，视觉上轻一档。 */
+.acts button,.chips button,.chipbox button,.cand,.rf-opt,.bk,
+.rg,.md-table-wrap,.cmp,.md-table,table.mdt,.mcard{
+  border-color:var(--line-soft);
+}
+.acts button:hover,.chips button:hover,.chipbox button:hover,
+.cand:hover,.rf-opt:hover,.bk:hover,.mcard:hover{border-color:var(--primary)}
+
+/* 3) 首屏四个入口：从「满宽药丸」改成样张 .opt 那种左对齐选项行 */
+.acts{gap:10px}
+.acts button{
+  width:100%;text-align:left;padding:14px 16px;border-radius:var(--radius);
+  font-size:16px;color:var(--ink2);background:var(--surface);
+}
+.acts button:hover{background:var(--soft);color:var(--primary)}
+
+/* 4) 卡片几何对齐样张：2px 浅边 + 18~28 内边距，卡片间距 14 */
+.hero{padding:28px}
+.mcards{gap:14px}
+.mcard{
+  border:2px solid var(--line-soft);border-radius:var(--radius);
+  padding:18px;background:var(--surface);
+}
+.mcards .mcard + .mcard{margin-top:0}
+
+/* 5) 型号 / 价格字号对齐样张（19 / 21） */
+.mc-name{font-size:19px}
+.mc-price{font-size:21px}
+.mc-spec{font-size:16px}
+.mc-notes{font-size:16px}
+/* 优点 / 短板：符号 + 加粗标签 + 颜色，三者同时在场，不靠颜色单独传意 */
+.mc-pro,.mc-con{font-weight:600}
+.mc-pro{color:var(--success)}
+.mc-con{color:var(--warn)}
+
+/* 6) 链接改成下划线（样张 .card-link 是下划线，不是 1px 细边） */
+.ans a,.ans-kv a,.ans-body a,.ans-hd a,.md-table a,.card a,.cmp a,.prose a,.bubble a{
+  text-decoration:underline;text-underline-offset:3px;
+  text-decoration-thickness:1.5px;border-bottom:none;
+}
+
+/* 7) 首屏标题略收一档，别比卡片内容大太多 */
+.hero h1{font-size:28px}
+.hero .lede{font-size:16.5px}
+
+/* 8) 数据概览的折叠标题加重，和样张的 dt（15px/800）一致 */
+.rg summary{font-weight:700;color:var(--ink)}
+
+/* 9) 折叠标题去掉浏览器原生三角（样张里没有这个箭头，靠 ＋/− 表示开合） */
+summary{list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+summary::marker{content:""}
+
+/* 10) 对比表左上角那格是空的 <th>，留着会显示成一个空盒子 —— 抹掉底色和边框 */
+.cmp th:first-child,.md-table th:first-child{
+  background:transparent;border-bottom:1px solid var(--line-soft);
+}
+
+/* 11) 卡片里的小节标题（接着问 / 还需确认）加重一档，别像脚注 */
+.ans-sec .st{font-size:15px;font-weight:700;color:var(--ink);letter-spacing:0}

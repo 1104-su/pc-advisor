@@ -6,9 +6,17 @@
 <title>选机助手 · 向导模式</title>
 <style>
 :root{
-  --bg:#f7f8fa; --surface:#fff; --ink:#1a1d21; --ink2:#4a5058; --ink3:#8a919b;
-  --accent:#3d5afe; --accent-soft:#eef1ff; --accent-line:#c5cdfd;
-  --line:#e4e7ec; --ok:#12a150; --radius:14px;
+  /* 2026-12-02：与 static/style.css 共用同一套 token —— 两页一套皮肤，
+     改色只改这一处（原先两页各写一份，改一个另一个就漂移） */
+  --bg:#ffffff; --surface:#ffffff; --panel:#ffffff;
+  --ink:#111827; --ink2:#374151; --ink3:#4b5563;
+  --accent:#1e3a8a; --accent-hover:#1e40af; --on-primary:#ffffff;
+  --accent-soft:#eff6ff; --accent-line:#6b7280;
+  --line:#6b7280; --line-soft:#d1d5db; --line-strong:#4b5563;
+  --ok:#166534; --warn:#92400e; --bad:#991b1b; --warn-bg:#fef3e2;
+  --focus:#1d4ed8;
+  --radius:10px; --radius-sm:8px; --radius-lg:14px;
+  --shadow:none;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--ink);
@@ -143,6 +151,84 @@ body{background:var(--bg);color:var(--ink);
     .btns{gap:8px}
     .btns button{padding:11px 16px;font-size:13.5px}
   }
+</style>
+
+<style>
+/* ══════════════════════════════════════════════════════════════════
+   2026-12-02 · Accessible & Ethical 皮肤层（与 static/style.css 同一套）
+   ──────────────────────────────────────────────────────────────────
+   只覆盖「值」，不改 class 名、不动下面的 JS。
+   正文 ≥17px、最小 14px、控件 2px 描边且 ≥3:1、触控 ≥44px。
+   ══════════════════════════════════════════════════════════════════ */
+
+body{font-size:17px;line-height:1.65}
+:focus{outline:none}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:4px}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation:none !important;transition:none !important}
+}
+
+/* 字号 */
+.top h1{font-size:26px;line-height:1.35}
+.top p{font-size:16px;color:var(--ink2)}
+.step-eyebrow{font-size:14px;font-weight:800;letter-spacing:.06em}
+.step-q{font-size:20px;line-height:1.4}
+.opt-name{font-size:17px}
+.opt-desc{font-size:15px;color:var(--ink2)}
+.budget-opt{font-size:17px}
+.input{font-size:17px}
+.btn{font-size:17px;min-height:48px}
+.progress-lbl{font-size:14px;color:var(--ink2)}
+.sum-row{font-size:16px}
+.sum-v .tag{font-size:14.5px}
+.m-name{font-size:18px}
+.m-spec{font-size:15.5px}
+.m-note{font-size:14.5px;color:var(--ink2)}
+.switch{font-size:15px;color:var(--ink2)}
+.res-name{font-size:21px;line-height:1.35}
+.res-price{font-size:19px}
+.res-rank{font-size:14px}
+.res-sub{font-size:15px;color:var(--ink2)}
+.kv{font-size:15.5px}
+.kv td.k{font-size:14.5px;color:var(--ink2)}
+.res-tag{font-size:15px}
+.res-warn{font-size:15px;background:var(--warn-bg);border:2px solid var(--warn-bg);color:var(--warn)}
+.res-ok{font-size:15px;color:var(--ink2)}
+.res-more-h{font-size:14px}
+.cand-name{font-size:16.5px}
+.cand-spec{font-size:14.5px;color:var(--ink2)}
+.cand-price{font-size:16.5px}
+.cand-go{font-size:14px}
+
+/* 几何：2px 描边、去渐变、去阴影 */
+.card{border:2px solid var(--line-soft);border-radius:var(--radius-lg);box-shadow:none}
+.opt{border:2px solid var(--line);border-radius:var(--radius);min-height:44px}
+.opt:hover{border-color:var(--accent);background:var(--accent-soft)}
+.opt.sel{border-color:var(--accent);background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent)}
+.budget-opt{border:2px solid var(--line);border-radius:var(--radius);min-height:44px}
+.budget-opt.sel{border-color:var(--accent)}
+.input{border:2px solid var(--line-strong);border-radius:var(--radius);min-height:48px}
+.input:focus{border-color:var(--accent);outline:3px solid var(--focus);outline-offset:2px}
+.machine{border:2px solid var(--line);border-radius:var(--radius-lg)}
+.machine.top1{border-color:var(--accent);background:var(--accent-soft)}
+.cand{border:2px solid var(--line);border-radius:var(--radius);min-height:44px}
+.cand:hover{border-color:var(--accent)}
+.cand.cur{border-color:var(--accent);background:var(--accent-soft)}
+.res-tag{border:2px solid var(--line-soft);border-radius:var(--radius)}
+
+/* 窄屏重申（覆盖上面的新值，别把手机布局顶坏） */
+@media (max-width:480px){
+  body{padding:20px 12px 28px}
+  .top h1{font-size:21px;line-height:1.35}
+  .top p{font-size:15px;line-height:1.6}
+  .card{padding:18px 14px 16px;border-radius:var(--radius)}
+  .opt{padding:12px 13px;gap:10px}
+  .opt-emoji{font-size:20px;width:28px}
+  .opt-name{font-size:16.5px}
+  .opt-desc{font-size:15px}
+  .btns{gap:8px}
+  .btns button{padding:12px 16px;font-size:16px}
+}
 </style>
 </head>
 <body>
