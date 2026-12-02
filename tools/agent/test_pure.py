@@ -431,6 +431,61 @@ ck("server 空 text 不返回 400", '{"error": "empty text"}' not in _srv)
 
 print()
 print("=" * 80)
+print("二k、数据层核心函数（此前零覆盖）")
+print("=" * 80)
+# 🔴 2026-12-02 自查发现：agent_pure 有 12 个公开函数，
+#    7 个在测试里一次都没被提到，包括 lookup_by_name / fmt_offer / norm_gpu。
+#    这些是数据层的地基，坏了上层全歪。
+
+# ① norm_gpu：库里 RTX5060 / RTX 5060 / 核显 / 集显 混着，必须归一
+for _raw, _want in (("RTX 5060", "RTX 5060"), ("RTX5060", "RTX 5060"),
+                    ("rtx 5060", "RTX 5060"), ("核显", "核显"),
+                    ("集显", "核显"), ("", "")):
+    _got = AP.norm_gpu(_raw)
+    ck("norm_gpu(%r) = %r" % (_raw, _want), _got == _want, "得到 %r" % _got)
+
+# ② tokenize：中英文边界要切开
+_t = AP.tokenize("联想拯救者RTX5060")
+ck("tokenize 切开中英文", len(_t) >= 2, str(_t))
+ck("tokenize 保留型号", any("5060" in str(x) for x in _t), str(_t))
+
+# ③ fmt_offer：一台机器一行，要有名字/价格/链接
+_o = [x for x in AP.build_index()["pool"] if x.get("url")][0]
+_line = AP.fmt_offer(_o)
+ck("fmt_offer 含名字", (_o.get("name") or "")[:6] in _line, _line[:50])
+ck("fmt_offer 含价格", "¥" in _line, _line[:50])
+ck("fmt_offer 含链接", "http" in _line, _line[:50])
+
+# ④ lookup_by_name：口语简称要能命中
+for _q, _kw in (("小新16", "小新"), ("拯救者R9000P", "拯救者"),
+                ("天选", "天选")):
+    _r = AP.lookup_by_name(_q, 3)
+    ck("lookup_by_name(%r) 有结果" % _q, len(_r) > 0, "%d 台" % len(_r))
+    if _r:
+        ck("lookup_by_name(%r) 命中 %s" % (_q, _kw),
+           any(_kw in (x.get("name") or "") for x in _r),
+           str([(x.get("name") or "")[:16] for x in _r[:2]]))
+
+# ⑤ lookup_parts：配件清单，只返回有 url 的
+_parts, _label = AP.lookup_parts("gpu", 5)
+ck("lookup_parts(gpu) 有结果", len(_parts) > 0, "%d 个" % len(_parts))
+ck("lookup_parts 都有 url", all(x.get("url") for x in _parts))
+ck("lookup_parts 有 label", bool(_label), _label)
+
+# ⑥ answer 的边界：空输入不能崩
+_r = AP.answer("", known={}, history=[], session_id="edge1")
+ck("answer 空输入不崩", bool((_r.get("reply") or "").strip()),
+   (_r.get("reply") or "")[:40])
+
+# ⑦ warmup 不抛异常（模型可能没起，允许失败但不许崩）
+try:
+    AP.warmup()
+    ck("warmup 正常返回", True)
+except Exception as _e:
+    ck("warmup 正常返回", False, repr(_e)[:50])
+
+print()
+print("=" * 80)
 print("三、工具：show_table 渲染（模型挑、代码排版）")
 print("=" * 80)
 

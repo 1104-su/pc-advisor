@@ -619,7 +619,14 @@ def brand_models(brand):
 
 
 def _url_whitelist():
-    """库里真实存在的 URL 集合。启动建一次。"""
+    """库里真实存在的 URL 集合。启动建一次。
+
+    🔴 2026-12-02：**这里的异常必须留痕，不能静默吞。**
+       这个白名单是链接校验的基础 —— 空了的话
+       _clean_urls 会把所有链接都当"库里没有"拆掉，
+       用户看到全是纯文字，而日志里什么都不会说。
+       宁可多打一行，也不要这种静默失效。
+    """
     if _IDX.get("urls"):
         return _IDX["urls"]
     urls = set()
@@ -628,8 +635,8 @@ def _url_whitelist():
             u = (o.get("url") or "").strip()
             if u:
                 urls.add(u.rstrip("/"))
-    except Exception:
-        pass
+    except Exception as e:                                  # noqa: BLE001
+        print("[agent_pure] 建机型 URL 白名单失败：%r" % (e,), flush=True)
     try:
         here = os.path.dirname(os.path.abspath(__file__))
         p = os.path.join(here, "..", "..", "data", "parts.json")
@@ -639,8 +646,13 @@ def _url_whitelist():
                 u = (x.get("url") or "").strip()
                 if u:
                     urls.add(u.rstrip("/"))
-    except Exception:
-        pass
+    except FileNotFoundError:
+        pass                    # 配件表可能没有，不算错误
+    except Exception as e:                                  # noqa: BLE001
+        print("[agent_pure] 建配件 URL 白名单失败：%r" % (e,), flush=True)
+    if not urls:
+        print("[agent_pure] ⚠️ URL 白名单是空的 —— 所有链接都会被拆掉！",
+              flush=True)
     _IDX["urls"] = urls
     return urls
 
@@ -702,8 +714,10 @@ def _clean_urls(text):
             _short = re.sub(r"[（(][^)）]*[)）]", "", _n).strip()
             if len(_short) >= 4:
                 name2url.setdefault(_short.lower(), _u)
-    except Exception:
-        pass
+    except Exception as e:                                  # noqa: BLE001
+        # 这个映射是链接归属校验的基础。空了就校验不了串台，
+        # 模型把 A 的链接配给 B 也没人拦 —— 必须留痕。
+        print("[agent_pure] 建 名字→URL 映射失败：%r" % (e,), flush=True)
 
     # url → 它属于哪台（反查用）
     url2name = {}
@@ -712,8 +726,11 @@ def _clean_urls(text):
             _u = (o.get("url") or "").strip().rstrip("/")
             if _u:
                 url2name.setdefault(_u, (o.get("name") or ""))
-    except Exception:
-        pass
+    except Exception as e:                                  # noqa: BLE001
+        print("[agent_pure] 建 URL→名字 映射失败：%r" % (e,), flush=True)
+    if not name2url:
+        print("[agent_pure] ⚠️ 名字→URL 映射是空的 —— 链接串台校验失效！",
+              flush=True)
 
     def _norm_name(s):
         """归一化机型名用于比对：去掉括号内容、统一括号、去空格、小写。"""

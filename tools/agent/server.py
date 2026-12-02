@@ -312,7 +312,12 @@ class H(BaseHTTPRequestHandler):
         elif path == "/api/health":
             try:
                 import urllib.request
-                with urllib.request.urlopen("http://127.0.0.1:11434/api/version", timeout=5) as r:
+                # 🔴 2026-12-02：**不再硬编码 Ollama 地址。**
+                #    和 agent_pure.OLLAMA 用同一个环境变量，
+                #    换机器/换端口时只改一处。
+                _oll = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+                with urllib.request.urlopen(_oll + "/api/version",
+                                            timeout=5) as r:
                     v = json.loads(r.read().decode()).get("version")
                 # 🔴 2026-12-01：**带上进程真实状态**，排查"改了代码没生效"。
                 #    实测踩过：服务跑着旧代码/旧模式，用户测了一下午白测。
