@@ -119,3 +119,6 @@ data/parts.json.bak-*
 data/parts_fit.json.bak-*
 # 训练日志
 tools/agent/train-*.log
+
+# 旧模型 Modelfile 备份（重建用，不进版本库）
+_backup_modelfiles/

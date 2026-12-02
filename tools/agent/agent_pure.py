@@ -612,6 +612,14 @@ def _clean_urls(text):
     except Exception:
         pass
 
+    def _norm_name(s):
+        """归一化机型名用于比对：去掉括号内容、统一括号、去空格、小写。"""
+        s = str(s or "").lower()
+        s = s.replace("（", "(").replace("）", ")")
+        s = re.sub(r"\([^)]*\)", "", s)      # 去掉括号里的规格
+        s = re.sub(r"[\s·,，/\"'']+", "", s)
+        return s.strip()
+
     def _fix(m):
         label, url = m.group(1), m.group(2)
         u = url.rstrip("/")
@@ -619,33 +627,25 @@ def _clean_urls(text):
             # 库里没有 → 只留名字，不给链接
             return label
 
-        # 🔴 2026-12-01：**名字被截断的（括号没闭合）一律不给链接。**
-        #    实测模型输出「（另有相近机型：小新 Air 14 2026（酷睿 、…」
-        #    名字在括号处被截断，然后给它配了个"小新 Air"的 url。
-        #    截断说明模型自己都没完整抄下来，不值得信任。
-        #    ⚠️ 只数中英文括号，不要被名字里的 14.0" 这种引号干扰。
+        # ① 名字被截断（括号不闭合）→ 不给链接
+        #    ⚠️ 全角半角混用是库里的常态
+        #       「联想拯救者（i714700HX/16G/RTX4060/16.0")」
+        #    所以合并计数，不能分开数。
         _lp = label.count("（") + label.count("(")
         _rp = label.count("）") + label.count(")")
         if _lp != _rp:
             return label
 
-        # 链接在库里，但要看它是不是"这台"的
-        lab = re.sub(r"[（(][^)）]*[)）]", "", label).strip().lower()
-        own = name2url.get(lab)
-        if own and own != u:
-            # label 是库里另一台的名字，链接却给了别的 url → 串台
-            return label
-        if own:
-            return m.group(0)
-
-        # label 匹配不上完整名字（口语简称等）。
-        # 判据：这个 url 属于库里某台，而那个名字跟 label 完全不像 → 串台。
-        owner = (url2name.get(u) or "").lower()
-        if owner and lab:
-            _hit = any(tok and tok in owner
-                       for tok in re.split(r"[\s·,，/]+", lab) if len(tok) >= 3)
-            if not _hit and lab not in owner and owner not in lab:
-                return label
+        # ② 名字归一化后比对（这才是可靠的判据）
+        #    库里的名字和模型写的常有括号/空格/引号差异，
+        #    直接字符串比会误杀正确的链接。
+        lab_n = _norm_name(label)
+        owner = (url2name.get(u) or "")
+        own_n = _norm_name(owner)
+        if own_n:
+            if lab_n == own_n or (lab_n and (lab_n in own_n or own_n in lab_n)):
+                return m.group(0)       # 确实是这台的
+            return label                # 名字对不上这个 url → 串台
         return m.group(0)
 
     return re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", _fix, text)
@@ -1180,9 +1180,11 @@ def answer(user_text, known=None, asked=None, last_stage=None,
                 print("[agent_pure] 模型把调用写成了文本，代为执行：%r → %s"
                       % (_txt[:50], _parsed), flush=True)
                 _fn, _args = _parsed
-                calls = [{"function": {"name": _fn,
-                                       "arguments": json.dumps(_args,
-                                                               ensure_ascii=False)}}]
+                # ⚠️ 必须带 id 和 function.index —— Ollama 会校验这两项，
+                #    缺了下一轮直接 HTTP 400（实测 5/5 全挂）。
+                calls = [{"id": "txtcall_%d_%d" % (int(t0), _rounds_done),
+                          "function": {"index": 0, "name": _fn,
+                                       "arguments": _args}}]
                 m = {"content": "", "tool_calls": calls}
 
         if not calls:
@@ -1285,6 +1287,33 @@ def answer(user_text, known=None, asked=None, last_stage=None,
 
     # 表格在前，模型的说明在后（用户先看到货，再看话）
     if tables:
+        # 🔴 2026-12-01：**模型常常在表格后面把同样的机型再列一遍。**
+        #
+        #    实测「1万以内有哪些游戏本」：
+        #      表格 5 台（5 个链接）
+        #      + 模型正文又列了同样 5 台（5 个链接）
+        #      → 回答里 10 个链接、只有 5 个唯一值
+        #      → 用户看到一份表格 + 一份重复的清单
+        #
+        #    SYS 里写了「不要在正文里重复列价格和链接」，但模型不总听。
+        #    代码层兜住：正文里如果出现表格已有的链接，把那一段删掉。
+        _tbl_urls = set()
+        for _t in tables:
+            _tbl_urls |= set(re.findall(r"\]\((https?://[^)]+)\)", _t))
+        if _tbl_urls and reply.strip():
+            _kept = []
+            for _line in reply.split("\n"):
+                _lu = set(re.findall(r"\]\((https?://[^)]+)\)", _line))
+                # 这一行引用了表格里已有的机型 → 丢掉
+                if _lu and _lu & _tbl_urls:
+                    continue
+                _kept.append(_line)
+            _new = "\n".join(_kept).strip()
+            # 删太狠（几乎全没了）就别删，保留原样
+            if _new and len(_new) > 20:
+                reply = _new
+            elif not _new:
+                reply = ""
         reply = ("\n\n".join(tables) +
                  (("\n\n" + reply) if reply.strip() else ""))
     if not reply:

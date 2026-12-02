@@ -78,6 +78,16 @@ import os
 import sys
 import time
 
+# 🔴 2026-12-02：TrainerCallback 要在文件顶部导入。
+#    原来在 main() 里条件导入，而 _MemGuard 在模块级定义，
+#    定义时就 NameError。用一个基类兜住导入失败的情况
+#    （--dry 模式不需要 transformers，不该因为它没装就跑不了）。
+try:
+    from transformers import TrainerCallback as _TCB
+except Exception:                                    # noqa: BLE001
+    class _TCB(object):
+        pass
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -127,7 +137,12 @@ CFG = {
     #    用户想「噪声太大就中途停」时，停在第 80 步就白跑了（没有可用检查点）。
     #    改成 50：会在 50/100/150 各存一次，任何时刻停都有最近的权重可用。
     #    save_total_limit=2 保证只留最近两个，不占太多磁盘。
-    "save_steps": 50,
+    #
+    # 🔴 2026-12-02：**50 改成 25。**
+    #    这次训练在 step 50 因 CUDA OOM 中断，正好卡在第一个保存点之前，
+    #    50 步（19 分钟）的进度全丢，一个 checkpoint 都没有。
+    #    改成 25：中断时至少有最近的权重可用。
+    "save_steps": 25,
 }
 
 
@@ -142,6 +157,9 @@ def load_jsonl(path):
     return out
 
 
+_STRIP_SYSTEM = [False]
+
+
 def to_text(sample, tokenizer):
     """把 messages 转成训练文本。
 
@@ -152,12 +170,45 @@ def to_text(sample, tokenizer):
        "到 assistant 之前"的文本，两者的长度差就是 assistant 区间。
     """
     msgs = sample["messages"]
+    # 🔴 2026-12-02：可剥离 system（它 963 token 且固定不变）。
+    #    剥离后样本中位 53 token，max_length=512 就够，速度 11s/步。
+    if _STRIP_SYSTEM[0]:
+        msgs = [m for m in msgs if m.get("role") != "system"]
     full = tokenizer.apply_chat_template(msgs, tokenize=False,
                                          add_generation_prompt=False)
     # 前缀 = 去掉最后一条 assistant
     prefix = tokenizer.apply_chat_template(msgs[:-1], tokenize=False,
                                            add_generation_prompt=True)
     return full, prefix
+
+
+class _MemGuard(_TCB):
+    """训练中内存守卫：commit 不够就主动停，别等蓝屏。
+
+    🔴 2026-12-02 01:32 蓝屏（0x1E）就是训练中途 commit 耗尽，
+       而 safe_run 只在加载前检查过一次。这个回调补上那个缺口。
+    """
+
+    WARN_GB = 2.5
+    STOP_GB = 1.5
+
+    def on_step_end(self, args, state, control, **kwargs):
+        try:
+            import safe_run as _sr
+            commit, _phys, _pct = _sr.mem()
+        except Exception:
+            return control
+        if commit < self.STOP_GB:
+            print()
+            print("=" * 70)
+            print("⚠️ **commit 只剩 %.1f GB，主动停训（防蓝屏）**" % commit)
+            print("   权重会保存，用 --resume 可以接着训。")
+            print("=" * 70)
+            control.should_training_stop = True
+            control.should_save = True
+        elif commit < self.WARN_GB:
+            print("  ⚠️ commit 只剩 %.1f GB —— 建议关掉其他程序" % commit)
+        return control
 
 
 def main():
@@ -171,11 +222,32 @@ def main():
                     help="只做导出（不训练）")
     ap.add_argument("--resume", action="store_true",
                     help="从最新的 checkpoint 续训（中断后用）")
+    ap.add_argument("--max-length", type=int, default=CFG["max_length"],
+                    help="样本最大长度（token）。新架构训练集要 1536+")
+    ap.add_argument("--strip-system", action="store_true",
+                    help="训练时剥离 system 提示词（它很长且固定，"
+                         "剥离后序列短 20 倍，速度回到 11s/步）")
+    ap.add_argument("--no-eval", action="store_true",
+                    help="训练中不评估（8GB 显存下评估会 OOM）")
+    ap.add_argument("--data", default=None, help="训练集路径（覆盖默认）")
+    ap.add_argument("--eval-data", default=None, help="评估集路径（覆盖默认）")
     args = ap.parse_args()
 
+    _STRIP_SYSTEM[0] = bool(args.strip_system)
+    if args.strip_system:
+        print("  ⚠️ 剥离 system 训练（SYS 不参与 loss，但推理时仍在）")
+
+    # 覆盖 CFG（命令行优先）
+    if args.max_length:
+        CFG["max_length"] = args.max_length
+
     # ── 数据检查（不管训不训都做）──
-    train = load_jsonl(TRAIN)
-    evalset = load_jsonl(EVAL)
+    _train_path = args.data or TRAIN
+    _eval_path = args.eval_data or EVAL
+    train = load_jsonl(_train_path)
+    evalset = load_jsonl(_eval_path)
+    print("训练集: %s" % _train_path)
+    print("评估集: %s" % _eval_path)
     print("训练集 %d 条 / 评估集 %d 条" % (len(train), len(evalset)))
     if not train:
         print("✗ 训练集为空，先跑 build_route_lora.py --write")
@@ -235,6 +307,31 @@ def main():
             _ctx_part.startswith("当前正在讨论这台：")
             or _ctx_part.startswith("（当前没有在讨论任何机器）")
         )
+        # 🔴 2026-12-02：**工具架构的训练集走另一套校验。**
+        #
+        #    原检查比的是 intent_layer.SYS_TMPL（意图分类的提示词）。
+        #    新架构（模型调工具）的 system 是 agent_pure.SYS，
+        #    内容完全不同，直接比会永远失败。
+        #
+        #    这个检查本身很有价值（2026-11-22 救过一次 20 分钟白跑），
+        #    所以不删，改成"按训练集内容自动选比对目标"。
+        _is_tool_arch = "函数调用机制" in _train_sys
+        if _is_tool_arch:
+            try:
+                import agent_pure as _ap
+                _want = _ap.SYS
+                if _train_sys.strip() != _want.strip():
+                    print()
+                    print("✗ **训练集的 system 和 agent_pure.SYS 不一致**")
+                    print("  训练集: %d 字符" % len(_train_sys))
+                    print("  推理用: %d 字符" % len(_want))
+                    print("  修法：重新跑 build_tool_lora.py --write")
+                    return 1
+                print("  ✓ system 与 agent_pure.SYS 一致（工具架构）")
+            except Exception as _e:                        # noqa: BLE001
+                print("  ⚠️ 无法校验工具架构 system：%r" % _e)
+            _head_ok = _ctx_ok = True     # 跳过原检查
+
         if not (_head_ok and _ctx_ok):
             print()
             print("✗ **system prompt 和推理时不一致，拒绝训练**")
@@ -465,6 +562,32 @@ def main():
                 "attention_mask": [1] * len(full_ids)}
 
     ds_train = Dataset.from_list([_prep(s) for s in train])
+
+    # 🔴 2026-12-02：**检查有没有「labels 全 -100」的死样本。**
+    #
+    #    实测：SYS 占 963 token，prefix（SYS+问题）就有 882 token。
+    #    max_length=512 时 n_prefix = min(882, 512) = 512，
+    #    labels 里一个非 -100 都没有 → loss 恒为 0 → **完全白训**。
+    #    328/328 样本全中，但训练日志只显示 loss=0，
+    #    看起来像"收敛得极好"，实际什么都没学。
+    #
+    #    这种静默失败必须拦住：宁可报错，也不要训出一个没用的 adapter。
+    _dead = [i for i, s in enumerate(ds_train)
+             if all(x == -100 for x in s["labels"])]
+    if _dead:
+        print()
+        print("=" * 72)
+        print("✗ **%d / %d 条样本的 labels 全是 -100，训练会完全无效**"
+              % (len(_dead), len(ds_train)))
+        print()
+        print("  原因：max_length=%d 装不下 prompt。" % CFG["max_length"])
+        print("  SYS 占 963 token，prefix 就有 882 token，")
+        print("  截断后 assistant 部分被整个切掉 → loss 恒为 0。")
+        print()
+        print("  修法：--max-length 至少 1024（推荐 1536），")
+        print("        或者用 --strip-system 剥离 SYS。")
+        print("=" * 72)
+        return 1
     ds_eval = Dataset.from_list([_prep(s) for s in evalset]) if evalset else None
 
     collator = DataCollatorForSeq2Seq(
@@ -493,11 +616,29 @@ def main():
         save_total_limit=2,
         bf16=True,
         gradient_checkpointing=True,
-        optim="paged_adamw_8bit",
+        # 🔴 2026-12-02：**paged_adamw_8bit 换成 adamw_8bit。**
+        #
+        #    paged 版在 Qwen3-4B 的 LoRA 上必崩：
+        #      (16, 4096) OK / (16, 6144) OK / (16, 8192) **FAIL**
+        #    Qwen3-4B 的 down_proj 中间维度是 9728，
+        #    LoRA 的 lora_A 形状 [16, 9728] 超过 bnb 的 page 上限
+        #    → C++ 层直接 abort（"initialization error at line 559"），
+        #      连 Python traceback 都没有。
+        #
+        #    这是 bnb 0.50.2 的固有 bug，不是配置问题。
+        #    已排除：全零梯度、参数数量、dtype、内存不足。
+        #
+        #    adamw_8bit 同样 8bit 省显存，但**不分页**，没有这个上限。
+        optim="adamw_8bit",
         report_to=[],
         remove_unused_columns=False,
-        eval_strategy="steps" if ds_eval else "no",
-        eval_steps=CFG["save_steps"] if ds_eval else None,
+        # 🔴 2026-12-02：**训练中评估在 8GB 显存下会 OOM。**
+        #    实测 step 50 触发 eval → 要分配 6.96 GiB → 爆。
+        #    max_length=1536 时 logits 太大，不是调 batch 能解决的。
+        #    训练中不评估，训完用 compare_models.py 在真实场景对比。
+        eval_strategy=("steps" if (ds_eval and not args.no_eval) else "no"),
+        eval_steps=(CFG["save_steps"]
+                    if (ds_eval and not args.no_eval) else None),
     )
 
     # 🔴 2026-11-29：卡死告警（见 train_watchdog.py 的说明）。
@@ -507,10 +648,10 @@ def main():
     #    根因：物理内存剩 1.9GB，系统疯狂换页。
     try:
         from train_watchdog import StallWatchdog as _WD
-        _callbacks = [_WD()]
+        _callbacks = [_WD(), _MemGuard()]
     except Exception as _e:
         print("  ⚠ watchdog 不可用（不影响训练）：%r" % _e)
-        _callbacks = []
+        _callbacks = [_MemGuard()]
 
     trainer = Trainer(
         model=model, args=targs, train_dataset=ds_train,
