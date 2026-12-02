@@ -1091,6 +1091,25 @@ def _strip_reasoning(text):
     """
     if not text:
         return text
+    # 🔴 2026-12-02：**检测死循环式重复，整段丢。**
+    #
+    #    实测「太贵了」模型陷入循环，同一句重复 4 遍：
+    #      「「太贵了」是陈述，不是疑问。判据：给预算数字。
+    #        「太贵了」是用户在否定当前条件，不是在陈述价格。
+    #        所以要否定它，然后给新的。
+    #        （以上三行 ×4 遍）」
+    #    最后还断在半句「判据：」上。
+    #
+    #    这种输出对用户毫无价值，而且说明模型已经失控。
+    #    判据：非空行里，重复行占比 > 40% → 整段丢。
+    _all_lines = [x.strip() for x in str(text).split("\n") if x.strip()]
+    if len(_all_lines) >= 4:
+        _uniq = len(set(_all_lines))
+        if _uniq <= len(_all_lines) * 0.6:
+            return ""
+    # 含「判据：」但不在行首（说明是嵌在推理里的）
+    if str(text).count("判据：") >= 2 or str(text).count("判据:") >= 2:
+        return ""
     # 🔴 2026-12-02：**整段都在讲方法论 → 直接丢。**
     #
     #    实测「把所有机型列出来」，模型整段输出：
@@ -1144,6 +1163,10 @@ def _strip_reasoning(text):
         # 括号里整句在讲方法论 → 丢
         if re.fullmatch(r"\s*[（(][^）)]*(?:教你怎么|不是在说|动作|判据)[^）)]*[）)]\s*",
                         ln):
+            continue
+        # 🔴 2026-12-02 补充：**括号里的自我提醒**（讲"不要怎么说"）
+        #    实测「（注意：不要说「我猜你想要五千左右的」——那是编的，数字…）」
+        if re.match(r"\s*[（(]\s*(?:注意|提示|PS|附)[:：]", ln):
             continue
         _kept.append(ln)
     out = "\n".join(_kept).strip()
@@ -1612,6 +1635,38 @@ def answer(user_text, known=None, asked=None, last_stage=None,
             print("[agent_pure] 清掉推理泄漏 %d → %d 字符"
                   % (_before, len(_cleaned)), flush=True)
             reply = _cleaned
+
+    # 🔴 2026-12-02：**推理被清空 → 重新问一次，别直接兜底。**
+    #
+    #    实测「太贵了」模型陷入死循环（同一句重复 4 遍），
+    #    被 _strip_reasoning 整段清空。
+    #    这时候给「换个说法」是糊弄 —— 用户只是在说太贵了。
+    #    重新问一次，并明确要求「一句话回答，不要解释判断过程」。
+    if not reply and not tables:
+        # 重试两次：4B 模型不稳定，一次可能还是空话或又跑偏。
+        _retry = [m for m in msgs if m.get("role") in ("system", "user")]
+        for _try in range(2):
+            try:
+                print("[agent_pure] 回答被清空，重问（第 %d 次）" % (_try + 1),
+                      flush=True)
+                _msgs2 = list(_retry)
+                _msgs2.append({"role": "user", "content":
+                               "直接回应用户这句话。只输出你要对用户说的话本身，"
+                               "不要写「好的」「我会直接给出答案」这类过渡语，"
+                               "也不要解释你是怎么判断的。"})
+                _m = _chat_tools(_msgs2, tools=None, npred=NUM_PREDICT)
+                _txt = (_m.get("content") or "").strip()
+                if not _txt:
+                    continue
+                _txt = _strip_reasoning(_txt)
+                # 空话（「好的，我会…」）当作没答出来，再试一次
+                if not _txt or re.fullmatch(
+                        r"(好的|明白了|收到)[，,。].{0,24}", _txt):
+                    continue
+                reply = _txt
+                break
+            except Exception as _e:                          # noqa: BLE001
+                print("[agent_pure] 重问失败：%r" % (_e,), flush=True)
 
     # 🔴 2026-12-02：**推荐了机型但没出表格 → 代码补一个。**
     #
