@@ -41,6 +41,10 @@ PORT = int(os.environ.get("PORT", "7860") or 7860)
 HOST = (os.environ.get("HOST") or "").strip()
 ACCESS_CODE = (os.environ.get("ACCESS_CODE") or "").strip()
 
+# 进程启动时间戳（秒）。用于 /api/health 判断「代码是不是比进程新」。
+# Windows 上没有 /proc，所以自己记一个。
+_PROC_START_TS = time.time()
+
 LOG_DIR = os.path.join(BASE, "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
 
@@ -322,6 +326,21 @@ class H(BaseHTTPRequestHandler):
                     _info["pure_mtime"] = int(os.path.getmtime(_ap.__file__))
                     _info["has_tools"] = hasattr(_ap, "_chat_tools")
                     _info["has_old_extract"] = hasattr(_ap, "extract")
+                    # 🔴 2026-12-02：**直接报出"代码比进程新"。**
+                    #
+                    #    这个坑踩了不止一次：改了代码、服务还在跑旧的，
+                    #    测了半天以为是逻辑问题，其实是没重启。
+                    #    （刚才 cards 兜底就是这样：直接调 answer() 有 5 张卡，
+                    #      走服务是 0 张，因为进程用的还是旧字节码。）
+                    #
+                    #    进程启动时间 vs 模块文件 mtime，一眼看出该不该重启。
+                    try:
+                        _proc_start = os.path.getmtime("/proc/self")
+                    except OSError:
+                        _proc_start = _PROC_START_TS
+                    _info["proc_started"] = int(_proc_start)
+                    _info["code_newer_than_proc"] = bool(
+                        os.path.getmtime(_ap.__file__) > _proc_start)
                 except Exception as _e2:
                     _info["pure_err"] = repr(_e2)[:80]
                 self._send(200, json.dumps(_info))
