@@ -741,12 +741,21 @@ def _strip_phone_models(text):
 
     ⚠️ 保守：只拦「品牌 + 纯数字 + Pro/Max/Ultra」这种典型手机命名。
        不动「小新 Pro 16」「天选6 Pro」这类正常笔记本命名。
+
+    🔴 2026-12-02 修：**统计数字被误吃。**
+       实测「共 227 台，品牌分布：…荣耀 7 台、华为 6 台、小米 4 台…」
+       被这条正则改成「…荣耀台、华为台、小米台…」——
+       品牌名 + 数字被当成手机型号，数字删掉了。
+       用户看到残缺的统计。
+
+       修法：数字后面跟「台/款/个」时不匹配（那是计数，不是型号）。
     """
     if not text:
         return text
     _PHONE = (r"(小米|红米|华为|荣耀|OPPO|vivo|一加|真我|魅族)\s*"
               r"(\d{1,2}|K\d{2}|Note\s*\d{1,2})\s*"
-              r"(Pro|Max|Ultra|Plus|青春版|至尊版)?")
+              r"(Pro|Max|Ultra|Plus|青春版|至尊版)?"
+              r"(?!\s*(?:台|款|个|元))")
     return re.sub(_PHONE, r"\1", text)
 
 
@@ -999,6 +1008,19 @@ def _parse_text_call(text):
     return fn, args
 
 
+def _looks_statistical(text):
+    """判断这句话是不是在问统计量（几台/多少/分布/最便宜/平均）。
+
+    🔴 2026-12-02：用于兜底 —— 这类问题模型不调工具就会编数字。
+       实测「库里有哪些品牌」编了「惠普 38 台」（真实 26 台）。
+    """
+    s = str(text or "")
+    return bool(re.search(
+        r"几台|多少台|有几|多少个|哪些品牌|品牌分布|"
+        r"分布|最便宜|最贵|平均|统计|一共|总共|"
+        r"多少个|数量|占比", s))
+
+
 def _strip_tool_xml(text):
     """清掉回答里残留的"伪工具调用"。
 
@@ -1231,6 +1253,7 @@ def answer(user_text, known=None, asked=None, last_stage=None,
     used = []
     tables = []          # 模型调 show_table 时，代码渲染好的表格
     cards = []           # 结构化卡片（给前端渲染，见 to_card）
+    stats_src = []       # stats 工具返回的原文（出口核对模型有没有丢数字）
     npred = NUM_PREDICT_LIST
     _rounds_done = 0
 
@@ -1270,7 +1293,28 @@ def answer(user_text, known=None, asked=None, last_stage=None,
                 m = {"content": "", "tool_calls": calls}
 
         if not calls:
-            reply = (m.get("content") or "").strip()
+            # 🔴 2026-12-02：**统计类问题一次工具都没调 → 强制再问一轮。**
+            #
+            #    实测「库里有哪些品牌」：
+            #      模型一次工具都没调，直接答
+            #        「库里有 227 台，联想 101 台、华硕 39 台、惠普 38 台、
+            #          机械革命 24 台…」
+            #      而真实值是「惠普 26 台、机械革命 20 台」。
+            #      —— 它凭印象编了数字，而且编得很像真的。
+            #
+            #    SYS 里写了「任何数字在工具返回之前都是未知的」，
+            #    但 4B 模型不总遵守。代码层兜住：
+            #    这类问题如果一轮工具都没调，塞一条提醒再问一次。
+            _rep = (m.get("content") or "").strip()
+            if (not used and _rep and _looks_statistical(user_text)):
+                print("[agent_pure] 统计类问题没调工具，强制重查：%r"
+                      % _rep[:50], flush=True)
+                msgs.append({"role": "assistant", "content": _rep})
+                msgs.append({"role": "user", "content":
+                             "（系统提示）这个回答里的数字没查过。"
+                             "请先调用工具拿到真实数据，再重新回答。"})
+                continue
+            reply = _rep
             break
 
         # 模型要查数据 → 执行，把结果喂回去
@@ -1337,6 +1381,19 @@ def answer(user_text, known=None, asked=None, last_stage=None,
                              "content": "表格已生成，用户已看到。"
                                         "你在正文里不要再重复列这几台的价格和链接。",
                              "tool_name": name})
+            elif name == "stats" and isinstance(result, str):
+                # 🔴 2026-12-02：**统计结果留一份原文，出口时核对。**
+                #
+                #    实测「库里有哪些品牌」：
+                #      工具返回「…荣耀 7 台、华为 6 台…」（完整）
+                #      模型输出「…荣耀台、华为台…」（数字丢了）
+                #    用户看到的是残缺的统计。
+                #
+                #    做法：模型转述时丢了数字 → 直接用工具原文。
+                #    统计是纯数据，不需要模型加工。
+                stats_src.append(result)
+                msgs.append({"role": "tool", "content": str(result)[:8000],
+                             "tool_name": name})
             else:
                 msgs.append({"role": "tool", "content": str(result)[:8000],
                              "tool_name": name})
@@ -1366,6 +1423,32 @@ def answer(user_text, known=None, asked=None, last_stage=None,
 
     # 出口兜底：清掉任何残留的伪工具调用 XML
     reply = _strip_tool_xml(reply)
+
+    # 🔴 2026-12-02：**统计类回答，模型丢了数字就用工具原文。**
+    #
+    #    实测「库里有哪些品牌」：
+    #      工具返回「…荣耀 7 台、华为 6 台…」（完整）
+    #      模型输出「…荣耀台、华为台…」（数字丢了）
+    #    用户看到残缺统计，而这是纯数据，不需要模型加工。
+    if stats_src and reply:
+        # 判断标准：工具原文里的「品牌 N 台」在回答里是否都带数字
+        _lost = 0
+        _total = 0
+        for src in stats_src:
+            for m in re.finditer(r"([\u4e00-\u9fffA-Za-z]{2,10})\s+(\d+)\s*台",
+                                 src):
+                _total += 1
+                _name, _num = m.group(1), m.group(2)
+                # 回答里这个名字后面没跟数字 → 算丢
+                if not re.search(re.escape(_name) + r"\s*\d", reply):
+                    _lost += 1
+        # ⚠️ 阈值放到 1：统计数字丢一个也是错的。
+        #    「全库 227 台」这种汇总行不算（它在原文里也是唯一值），
+        #    所以只在 _lost >= 1 且 _total >= 3 时替换。
+        if _total >= 3 and _lost >= 1:
+            print("[agent_pure] 统计回答丢了 %d/%d 个数字，改用工具原文"
+                  % (_lost, _total), flush=True)
+            reply = "\n".join(stats_src)
 
     # 表格在前，模型的说明在后（用户先看到货，再看话）
     if tables:

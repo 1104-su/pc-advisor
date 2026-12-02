@@ -288,6 +288,41 @@ if _sus:
 
 print()
 print("=" * 80)
+print("二j、格式化不能改坏数据（linkify 不能吃数字）")
+print("=" * 80)
+# 🔴 2026-12-02 实测抓到的真 bug：
+#   「共 227 台，品牌分布：…荣耀 7 台、华为 6 台、小米 4 台…」
+#   经过 linkify → 「…荣耀台、华为台、小米台…」—— 数字全没了。
+#
+#   根因：_strip_phone_models 把「荣耀 7」当成手机型号（荣耀 7 是真手机），
+#        用 re.sub(_PHONE, r"\1") 删掉了数字。
+#   用户看到残缺的统计，而工具返回的原文是完整的。
+#
+#   修法：数字后面跟「台/款/个/元」时不匹配（那是计数，不是型号）。
+
+for _t in ("荣耀 7 台", "华为 6 台", "小米 4 台", "vivo 5 款"):
+    _out = AP._strip_phone_models(_t)
+    ck("「%s」的数字不被吃掉" % _t, _t == _out, _out)
+
+# 手机型号仍然要拦（这是这个函数存在的理由）
+ck("手机型号仍被降级",
+   AP._strip_phone_models("小米 14 Pro") == "小米",
+   AP._strip_phone_models("小米 14 Pro"))
+# 正常笔记本命名不能被误伤
+for _t in ("华为 MateBook 14", "小米Book Pro 14", "荣耀 MagicBook Pro"):
+    ck("「%s」不被误伤" % _t, AP._strip_phone_models(_t) == _t,
+       AP._strip_phone_models(_t))
+
+# 端到端：完整品牌统计过 linkify 后数字还在
+_brand = T.t_stats("brand")
+_linked = AP.linkify(_brand)
+ck("品牌统计过 linkify 后数字还在",
+   "荣耀 7 台" in _linked or "荣耀 7" in _linked, _linked[:60])
+ck("linkify 不吃「N 台」", not _re.search(
+    r"[\u4e00-\u9fff]{2,6}台(?!\d)", _linked), _linked[:60])
+
+print()
+print("=" * 80)
 print("二c、工具必须对过滤诚实（不能静默缩小世界）")
 print("=" * 80)
 # 🔴 2026-12-01 用户：「要考虑本质，而不是见一个修一个」
