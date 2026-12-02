@@ -184,6 +184,53 @@ def _fmt_one(o, with_review=False):
     return line
 
 
+def _parse_budget(v):
+    """把模型可能传的预算写法归一成整数。解析不了返回 None。
+
+    🔴 2026-12-02：实测模型会传这些形态：
+        9000 / '9000' / '9000元' / '9000块' / '¥9000' / '8千' / '八千' / '1万'
+    原来只认 int(v)，其余全被静默忽略 → 变成"不限预算"
+    → 推荐的机器全超预算，而模型还以为按预算筛过了。
+    """
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        return int(v)
+    s = str(v).strip().lower()
+    if not s:
+        return None
+    # 去掉货币符号和单位
+    s = re.sub(r"[¥￥,，\s]|元|块|rmb|cny|左右|以内|以下|上下", "", s)
+    # 「一万二」「1万2」这类
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*万\s*(\d+)?", s)
+    if m:
+        base = float(m.group(1)) * 10000
+        if m.group(2):
+            base += float(m.group(2)) * 1000
+        return int(base)
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*万", s)
+    if m:
+        return int(float(m.group(1)) * 10000)
+    # 「8千」「八千」
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*千", s)
+    if m:
+        return int(float(m.group(1)) * 1000)
+    # 纯数字
+    m = re.fullmatch(r"-?\d+(?:\.\d+)?", s)
+    if m:
+        return int(float(s))
+    # 中文数字（简单支持到万）
+    _CN = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+           "六": 6, "七": 7, "八": 8, "九": 9}
+    m = re.fullmatch(r"([一二两三四五六七八九])千", s)
+    if m:
+        return _CN[m.group(1)] * 1000
+    m = re.fullmatch(r"([一二两三四五六七八九])万", s)
+    if m:
+        return _CN[m.group(1)] * 10000
+    return None
+
+
 def t_search_models(keyword=None, budget=None, cat=None, limit=15,
                     with_review=False, exclude=None):
     """搜机型。纯筛选，不判断"用户想干嘛"。
@@ -225,22 +272,48 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
     hit = pool
 
     # ── 品类 ──
-    if cat in ("thin", "gaming"):
+    # 🔴 2026-12-02：**模型会传中文或大写**（'游戏本' / 'GAMING'）。
+    #    原来只认 'thin'/'gaming' 两个小写英文串，
+    #    传中文就被静默忽略 → 结果里混进轻薄本。
+    #    这里做归一化，别让「值传对了但格式不同」变成静默失效。
+    _CAT_ALIAS = {
+        "gaming": "gaming", "game": "gaming", "游戏本": "gaming",
+        "游戏": "gaming", "电竞": "gaming",
+        "thin": "thin", "轻薄本": "thin", "轻薄": "thin",
+        "办公本": "thin", "商务本": "thin",
+    }
+    _cat = _CAT_ALIAS.get(str(cat or "").strip().lower())
+    if _cat:
         before = len(hit)
-        hit = [o for o in hit if (o.get("cat") or "") == cat]
+        hit = [o for o in hit if (o.get("cat") or "") == _cat]
         if len(hit) < before:
             dropped["cat"] = before - len(hit)
+    elif cat:
+        warnings.append("cat「%s」不是可识别的品类，已忽略"
+                        "（只能是 gaming/thin）" % cat)
 
     # ── 预算 ──
-    if budget:
-        try:
-            b = int(budget)
+    # 🔴 2026-12-02：**budget 允许带单位和中文数字。**
+    #    实测模型传 '9000元' / '八千' 都会被静默忽略，
+    #    结果变成"不限预算"，推荐的机器全超预算。
+    #    另外负数要忽略（budget=-100 会返回 0 台，等于把库清空）。
+    _b = _parse_budget(budget)
+    if _b is not None:
+        if _b < 0:
+            warnings.append("budget「%s」是负数，已忽略" % budget)
+        elif _b == 0:
+            # ⚠️ budget=0 视为「没给预算」。
+            #    真实场景里没人要 0 元的电脑；这个值通常是
+            #    模型传了空/占位值。按 0 过滤会把库清空，
+            #    模型就会答「库里没有符合的」，属于静默错误。
+            warnings.append("budget=0 视为未给预算，已忽略")
+        else:
             before = len(hit)
-            hit = [o for o in hit if (o.get("price") or 9e9) <= b]
+            hit = [o for o in hit if (o.get("price") or 9e9) <= _b]
             if len(hit) < before:
                 dropped["budget"] = before - len(hit)
-        except (TypeError, ValueError):
-            warnings.append("budget「%s」不是数字，已忽略" % budget)
+    elif budget not in (None, ""):
+        warnings.append("budget「%s」不是数字，已忽略" % budget)
 
     # ── 关键词 ──
     kw = str(keyword or "").strip()
@@ -252,6 +325,28 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
         )
         if kw.lower().replace(" ", "") in _GENERIC:
             warnings.append("关键词「%s」是品类词，已忽略（品类用 cat 表达）" % kw)
+            kw = ""
+
+        # 🔴 2026-12-02：**纯数字关键词也忽略。**
+        #
+        #    实测「9000」（用户只说了个预算数字）：
+        #      模型传 stats(keyword='9000')
+        #      → 匹配到名字里含「9000」的机型（R9000P / Y9000P / R9000P 2026）
+        #      → 共 11 台，价格 ¥7999~¥29999
+        #      → 模型据此答「9000 元预算内，有 11 台，价格从 7999 到 29999」
+        #    预算 9000 却说价格到 29999，自相矛盾。
+        #
+        #    数字不是机型特征，是预算/数量，应该走 budget 参数。
+        #
+        # ⚠️ 2026-12-02：**warning 的措辞要小心。**
+        #    第一版写「预算请用 budget 参数」，模型把这句原样念给用户：
+        #      「「9000」是纯数字…要查预算，用 budget 参数。
+        #        比如「预算 9000」就传 9000。」
+        #    —— 用户不需要知道工具参数怎么传。
+        #    改成只陈述"已忽略"这个事实，不教模型怎么做。
+        if re.fullmatch(r"[¥￥]?\s*\d+(?:\.\d+)?\s*(?:元|块|rmb|cny)?",
+                        kw.lower()):
+            warnings.append("「%s」是数字不是机型名，已忽略" % kw)
             kw = ""
 
     if kw:
@@ -439,6 +534,22 @@ def t_stats(field, keyword=None):
     n_before = len(pool)
     note = ""
 
+    # 🔴 2026-12-02：**field 支持中文和常见别名。**
+    #    实测模型传 field='显卡' 会得到「不支持的统计字段：显卡」，
+    #    然后它要么重试要么放弃。值传对了、只是语言不同，
+    #    不该变成失败。
+    _FIELD_ALIAS = {
+        "gpu": "gpu", "显卡": "gpu", "显示卡": "gpu", "graphics": "gpu",
+        "cpu": "cpu", "处理器": "cpu", "芯片": "cpu", "processor": "cpu",
+        "brand": "brand", "品牌": "brand", "厂商": "brand",
+        "cat": "cat", "品类": "cat", "类别": "cat", "类型": "cat",
+        "category": "cat", "分类": "cat",
+        "price": "price", "价格": "price", "价位": "price", "价钱": "price",
+    }
+    _f = _FIELD_ALIAS.get(str(field or "").strip().lower())
+    if _f:
+        field = _f
+
     kw = str(keyword or "").strip()
     if kw:
         # 品类词当关键词没意义（「游戏本」→ 会把统计打成 1 台）
@@ -446,6 +557,14 @@ def t_stats(field, keyword=None):
                     "台式机", "台式", "主机", "整机", "机型", "机器")
         if kw.lower().replace(" ", "") in _GENERIC:
             note = "（关键词「%s」是品类词，已忽略；按品类统计请用 field=cat）" % kw
+            kw = ""
+        # 🔴 2026-12-02：**纯数字也忽略**（见 t_search_models 里的说明）。
+        #    实测 stats(keyword='9000') → 只统计名字含「9000」的 11 台，
+        #    答「9000 预算内价格到 29999」，自相矛盾。
+        #    ⚠️ 措辞只陈述事实，不教模型传参（否则会被念给用户）。
+        elif re.fullmatch(r"[¥￥]?\s*\d+(?:\.\d+)?\s*(?:元|块|rmb|cny)?",
+                          kw.lower()):
+            note = "（「%s」是数字不是机型名，已忽略；下面是全库统计）" % kw
             kw = ""
     if kw:
         # ⚠️ 去空格再比：gpuModel 是「RTX 5060」，传的是「RTX5060」
@@ -528,12 +647,17 @@ def t_show_table(n=None, ids=None, with_review=False):
 
     # ① 优先按序号（最省 token，也最不容易抄错）
     if n:
-        if isinstance(n, (int, str)):
+        # 🔴 2026-12-02：**支持 '1,2' / '[1,2]' 这种字符串写法。**
+        #    模型常把数组写成字符串，原来 int('1,2') 失败 →
+        #    整个 show_table 返回「没匹配到机型」，用户看到空。
+        if isinstance(n, str):
+            n = [x for x in re.split(r"[,\s\[\]()、，]+", n) if x.strip()]
+        elif isinstance(n, (int, float)):
             n = [n]
         base = _last_items()
         for x in n:
             try:
-                i = int(x)
+                i = int(float(str(x).strip()))
             except (TypeError, ValueError):
                 continue
             if 1 <= i <= len(base):

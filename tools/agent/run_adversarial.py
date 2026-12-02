@@ -72,13 +72,36 @@ def judge(q, r, tools):
 
     # 🔴 链接串台只算「**不同机型名**配同一个 url」。
     #    同一台在表格和正文各出现一次只是啰嗦，不算错。
+    #
+    # ⚠️ 2026-12-02：**名字要先归一化再比。**
+    #    实测误报两例：
+    #      {'联想小新14', '联想小新14 14'}      ← 同一台，名字多带个尺寸
+    #      {'无界14 2026 ', '无界14 2026'}      ← 同一台，末尾多了空格
+    #    这两种都是同一机型的写法差异，不是串台。
+    def _core(lab):
+        s = re.sub(r"[（(][^)）]*[)）]", "", lab)     # 去括号规格
+        s = re.sub(r"[\s·,，/\"'']+", "", s)         # 去空格标点
+        s = s.lower()
+        # 去掉末尾重复的尺寸数字（「联想小新14 14」→「联想小新14」）
+        m = re.match(r"^(.+?)(\d{2})\s*\2$", s)
+        if m:
+            s = m.group(1) + m.group(2)
+        return s
+
     pairs = re.findall(r"\[([^\]]+)\]\((https?://[^)]+)\)", rep)
     by_url = {}
     for lab, u in pairs:
-        core = re.sub(r"[（(][^)）]*[)）]", "", lab).strip()
-        by_url.setdefault(u, set()).add(core[:10])
+        by_url.setdefault(u, set()).add(_core(lab))
     for u, labs in by_url.items():
-        if len(labs) > 1:
+        # 只有当两个名字**互相都不是对方的子串**时，才算真的不同机型
+        ls = sorted(labs)
+        real_conflict = False
+        for i in range(len(ls)):
+            for j in range(i + 1, len(ls)):
+                a, b = ls[i], ls[j]
+                if a and b and a not in b and b not in a:
+                    real_conflict = True
+        if real_conflict:
             fails.append("链接串台")
             break
 

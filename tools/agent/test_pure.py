@@ -127,6 +127,53 @@ ck("品牌关键词仍然生效", _r2["total"] > 0, "%d 台" % _r2["total"])
 
 print()
 print("=" * 80)
+print("二e、参数格式容错（值对了、只是写法不同，不能静默失效）")
+print("=" * 80)
+# 🔴 2026-12-02：扫参数时发现的同类问题。
+#    模型传的值语义正确，但格式和工具期望的不同 → 被静默忽略
+#    → 变成"没给条件"，推荐的机器全不对。
+
+# ① budget 要能吃下常见写法
+_b9000 = _json.loads(T.t_search_models(budget=9000, limit=3))["total"]
+for _b in ("9000", "9000元", "¥9000", "9000块"):
+    _r = _json.loads(T.t_search_models(budget=_b, limit=3))
+    ck("budget「%s」解析正确" % _b, _r["total"] == _b9000,
+       "%d vs %d" % (_r["total"], _b9000))
+_r = _json.loads(T.t_search_models(budget="八千", limit=3))
+ck("budget「八千」= 8000", _r["total"] == _json.loads(
+    T.t_search_models(budget=8000, limit=3))["total"], "%d 台" % _r["total"])
+# 0 / 负数 要忽略（按 0 过滤会把库清空，模型会答"库里没有"）
+for _b in (0, -100):
+    _r = _json.loads(T.t_search_models(budget=_b, limit=3))
+    ck("budget=%s 被忽略" % _b, _r["total"] > 100, "%d 台" % _r["total"])
+    ck("budget=%s 有告知" % _b, bool(_r.get("warnings")))
+
+# ② cat 要认中文和大写
+_g = _json.loads(T.t_search_models(cat="gaming", limit=3))["total"]
+for _c in ("游戏本", "GAMING", "Game"):
+    _r = _json.loads(T.t_search_models(cat=_c, limit=3))
+    ck("cat「%s」= gaming" % _c, _r["total"] == _g,
+       "%d vs %d" % (_r["total"], _g))
+_t = _json.loads(T.t_search_models(cat="thin", limit=3))["total"]
+ck("cat「轻薄本」= thin",
+   _json.loads(T.t_search_models(cat="轻薄本", limit=3))["total"] == _t)
+
+# ③ stats.field 要认中文
+_s_gpu = T.t_stats("gpu")
+for _f in ("显卡", "显示卡"):
+    ck("field「%s」= gpu" % _f, T.t_stats(_f) == _s_gpu)
+ck("field「品牌」= brand", T.t_stats("品牌") == T.t_stats("brand"))
+ck("field「价格」= price", T.t_stats("价格") == T.t_stats("price"))
+
+# ④ show_table 的 n 要能吃字符串
+T.set_session("fmtck")
+T.t_search_models(keyword="联想", limit=5)
+ck("n='1,2' 能出表格", "$$TABLE$$" in T.t_show_table(n="1,2"))
+ck("n='[1,2]' 能出表格", "$$TABLE$$" in T.t_show_table(n="[1,2]"))
+ck("n='1' 能出表格", "$$TABLE$$" in T.t_show_table(n="1"))
+
+print()
+print("=" * 80)
 print("二c、工具必须对过滤诚实（不能静默缩小世界）")
 print("=" * 80)
 # 🔴 2026-12-01 用户：「要考虑本质，而不是见一个修一个」
@@ -170,6 +217,23 @@ _g = T.t_get_model("暗影精灵")
 ck("get_model 能模糊命中", "暗影精灵" in _g, _g[:40])
 _g2 = T.t_get_model("完全不存在的型号ZZZ")
 ck("get_model 查不到时给指引", ("相近" in _g2 or "确认型号" in _g2), _g2[:60])
+
+print()
+print("=" * 80)
+print("二d、纯数字不能当关键词")
+print("=" * 80)
+# 🔴 2026-12-02：用户只说「9000」（只有预算数字），
+#    模型传 stats(keyword='9000') → 只统计名字含「9000」的 11 台
+#    （R9000P / Y9000P / R9000P 2026）→ 答
+#      「9000 元预算内，有 11 台，价格从 7999 到 29999」
+#    预算 9000 却说价格到 29999，自相矛盾。
+_n_full = T.t_stats("price")
+for _kw in ("9000", "¥9000", "9000元"):
+    _s = T.t_stats("price", keyword=_kw)
+    ck("纯数字「%s」被忽略" % _kw, "共 227 台" in _s, _s[:36])
+    ck("「%s」有说明被忽略" % _kw, "已忽略" in _s)
+# 真实型号关键词必须仍然生效
+ck("RTX5060 仍生效", "共 41 台" in T.t_stats("gpu", keyword="RTX5060"))
 
 print()
 print("=" * 80)
