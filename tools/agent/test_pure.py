@@ -214,6 +214,37 @@ _r = _json.loads(T.t_search_models(keyword="MacBook", limit=5))
 ck("MacBook 确实不在库", _r["total"] == 227, "忽略关键词后 %d 台" % _r["total"])
 ck("MacBook 有告知被忽略", bool(_r.get("warnings")), str(_r.get("warnings"))[:40])
 
+print()
+print("=" * 80)
+print("二g、缺失数据不能变成编造（工具不给，模型就不该有）")
+print("=" * 80)
+# 🔴 2026-12-02 实测抓到的真 bug：
+#   轮1「8000的联想游戏本列3台」→ 表格只有 机型/价格/配置
+#   轮2「第二台多少钱」→ ¥7499（对，表格里有）
+#   轮3「它多重」     → 答「重 2.3kg」 ← **编的**
+#   库里这台的 weightKg 是空的，工具从没给过重量。
+#
+# 工具的契约：有数据就给，没数据就不提。
+_pool = AP.build_index()["pool"]
+_no_w = [o for o in _pool if not o.get("weightKg")]
+_has_w = [o for o in _pool if o.get("weightKg")]
+ck("库里有缺重量的机型（这个测试才有意义）", len(_no_w) > 0,
+   "%d / %d 台缺重量" % (len(_no_w), len(_pool)))
+
+if _no_w:
+    _out = T.t_get_model((_no_w[0].get("name") or "")[:18])
+    ck("没重量时 get_model 不编重量",
+       "kg" not in _out, _out[:60].replace("\n", " "))
+if _has_w:
+    _out = T.t_get_model((_has_w[0].get("name") or "")[:18])
+    ck("有重量时 get_model 给重量",
+       "kg" in _out, _out[:80].replace("\n", " "))
+
+# SYS 必须明确「追问具体参数要重新查」
+ck("SYS 要求追问参数时重新查", "重新查" in AP.SYS)
+ck("SYS 说明表格里没有重量等细节",
+   "重量、保修、接口" in AP.SYS or "表格里只有" in AP.SYS)
+
 
 print()
 print("=" * 80)
