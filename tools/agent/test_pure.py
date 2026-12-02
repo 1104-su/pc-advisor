@@ -534,6 +534,36 @@ for _q in ("你好", "谢谢", "推荐一台打游戏的"):
 
 print()
 print("=" * 80)
+print("二m、纯情绪输入走快路径（不调模型）")
+print("=" * 80)
+# 🔴 2026-12-02 实测「太贵了」：模型陷入死循环，单次调用 13.5 秒、
+#    输出 818 字符的自我推理（同一句重复 4 遍），清理后还得重问，
+#    整条请求 14 秒 —— 用户等 14 秒得到一句「想要什么价位？」。
+#
+#    这类输入语义明确、回应也明确：问预算区间。没必要花 14 秒让模型想。
+
+import time as _time
+
+_QUICK = ["太贵了", "再便宜点", "换个别的", "好贵", "不合适"]
+for _q in _QUICK:
+    _t0 = _time.time()
+    _r = AP.answer(_q, known={}, history=[], session_id="qk" + _q[:2])
+    _ms = (_time.time() - _t0) * 1000
+    _rep = (_r.get("reply") or "").strip()
+    ck("「%s」有回答" % _q, bool(_rep), _rep[:30])
+    ck("「%s」不调工具（快路径）" % _q,
+       not (_r.get("tools_used") or []), str(_r.get("tools_used")))
+    ck("「%s」足够快（<200ms）" % _q, _ms < 200, "%.0fms" % _ms)
+
+# 带信息的输入不能被快路径拦掉（要走模型查数据）
+for _q in ("太贵了，5000以内有什么", "预算8000", "换一个联想的"):
+    _r = AP.answer(_q, known={}, history=[], session_id="qk2" + _q[:2])
+    ck("「%s」没被快路径误拦" % _q[:14],
+       bool(_r.get("tools_used")) or len(_r.get("reply") or "") > 20,
+       str([t["tool"] for t in (_r.get("tools_used") or [])]))
+
+print()
+print("=" * 80)
 print("三、工具：show_table 渲染（模型挑、代码排版）")
 print("=" * 80)
 

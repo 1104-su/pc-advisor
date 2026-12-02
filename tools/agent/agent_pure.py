@@ -1364,6 +1364,40 @@ def answer(user_text, known=None, asked=None, last_stage=None,
 
     kn = dict(known or {})
 
+    # 🔴 2026-12-02：**纯情绪/无信息输入，直接回应，不调模型。**
+    #
+    #    实测「太贵了」：模型陷入死循环，单次调用 13.5 秒、
+    #    输出 818 字符的自我推理（同一句重复 4 遍），
+    #    清理后还得重问，整条请求 14 秒 —— 用户等 14 秒得到一句
+    #    「想要什么价位？」。
+    #
+    #    这类输入（太贵了/再便宜点/换个别的）语义明确、回应也明确：
+    #    问预算区间。**没必要花 14 秒让模型想**。
+    #
+    #    ⚠️ 只拦**短句**（≤10 字）且**不含数字/型号/品牌**的纯情绪表达，
+    #       避免误伤「太贵了，5000 以内有什么」这种带信息的。
+    _s0 = str(user_text or "").strip()
+    if (len(_s0) <= 10
+            and not re.search(r"\d", _s0)
+            and not re.search(r"[A-Za-z]{2,}", _s0)
+            and re.search(r"^(太贵|好贵|贵了|再便宜|便宜点|降价|"
+                          r"预算不够|超预算|不合适|不喜欢|不要这个|"
+                          r"换一个|换个别的|换台|不好|不行)", _s0)):
+        _quick = ""
+        if re.search(r"贵|便宜|降价|预算|超预算", _s0):
+            _quick = ("想要什么价位？给个预算区间（比如 5000 左右、"
+                      "6000 以内），我按这个重新找。")
+        else:
+            _quick = ("想要什么样的？说个方向（更轻、更便宜、性能更强），"
+                      "我换一批。")
+        print("[agent_pure] 纯情绪输入，直接回应（省掉一次模型调用）",
+              flush=True)
+        return {"stage": "pure", "slots": dict(kn), "known": kn,
+                "reply": _quick, "focus": kn.get("_lastFocus"),
+                "focusName": "", "asked": [], "cards": [],
+                "tools_used": [], "tools_offered": 0,
+                "tool_rounds": 0}
+
     # ── 组装消息：系统提示 + 历史 + 这一句 ──
     msgs = [{"role": "system", "content": SYS}]
 
@@ -1630,6 +1664,7 @@ def answer(user_text, known=None, asked=None, last_stage=None,
     #    提示词里写了不要输出思考过程，但 4B 模型不总听。
     if reply:
         _before = len(reply)
+        _before_txt = reply
         _cleaned = _strip_reasoning(reply)
         if _cleaned != reply:
             print("[agent_pure] 清掉推理泄漏 %d → %d 字符"
@@ -1642,7 +1677,17 @@ def answer(user_text, known=None, asked=None, last_stage=None,
     #    被 _strip_reasoning 整段清空。
     #    这时候给「换个说法」是糊弄 —— 用户只是在说太贵了。
     #    重新问一次，并明确要求「一句话回答，不要解释判断过程」。
-    if not reply and not tables:
+    #
+    # ⚠️ 但如果原文是**死循环式重复**（≥40% 行重复），重问也大概率还是循环，
+    #    白白多花 8 秒。这种情况跳过重问，直接给默认回答。
+    _was_loop = False
+    if not reply:
+        _ls = [x.strip() for x in locals().get("_before_txt", "").split("\n")
+               if x.strip()]
+        if len(_ls) >= 4 and len(set(_ls)) <= len(_ls) * 0.6:
+            _was_loop = True
+            print("[agent_pure] 检测到死循环式输出，跳过重问", flush=True)
+    if not reply and not tables and not _was_loop:
         # 重试两次：4B 模型不稳定，一次可能还是空话或又跑偏。
         _retry = [m for m in msgs if m.get("role") in ("system", "user")]
         for _try in range(2):
@@ -1667,6 +1712,23 @@ def answer(user_text, known=None, asked=None, last_stage=None,
                 break
             except Exception as _e:                          # noqa: BLE001
                 print("[agent_pure] 重问失败：%r" % (_e,), flush=True)
+
+    # 🔴 2026-12-02：**重问也没答出来 → 给一句有信息量的默认回答。**
+    #
+    #    实测「太贵了」：模型死循环 → 清空 → 重问两次都没结果
+    #    → 走兜底「换个说法」→ 用户等了 14 秒得到一句废话。
+    #
+    #    这类**情绪表达/含糊话**（太贵了/再便宜点/不合适）有明确的合理回应：
+    #    问预算区间。与其空转 14 秒，不如直接问。
+    if not reply and not tables:
+        _s = str(user_text or "")
+        if re.search(r"太贵|贵了|便宜|降价|预算不够|超预算", _s):
+            reply = ("想要什么价位？给个预算区间（比如 5000 左右、"
+                     "6000 以内），我按这个重新找。")
+        elif re.search(r"不合适|不喜欢|不要这个|换一个|换台", _s):
+            reply = "想要什么样的？说个方向（更轻、更便宜、性能更强），我换一批。"
+        elif re.search(r"^(你好|hi|hello|在吗)", _s.strip(), re.I):
+            reply = "你好，想找什么电脑？说预算和用途就行。"
 
     # 🔴 2026-12-02：**推荐了机型但没出表格 → 代码补一个。**
     #
