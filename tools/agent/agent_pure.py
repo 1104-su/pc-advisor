@@ -1047,16 +1047,122 @@ def _parse_text_call(text):
 
 
 def _looks_statistical(text):
-    """判断这句话是不是在问统计量（几台/多少/分布/最便宜/平均）。
+    """判断这句话是不是在问统计量或要清单。
 
     🔴 2026-12-02：用于兜底 —— 这类问题模型不调工具就会编数字。
        实测「库里有哪些品牌」编了「惠普 38 台」（真实 26 台）。
+
+    ⚠️ 2026-12-02 补充：**清单请求也算。**
+       实测「把所有机型列出来」没被识别 → 模型整段输出方法论 →
+       被清理后变空 → 走兜底话术「换个说法」。
+       用户问的是清单，不是要一句"换个说法"。
     """
     s = str(text or "")
     return bool(re.search(
+        # 统计量
         r"几台|多少台|有几|多少个|哪些品牌|品牌分布|"
         r"分布|最便宜|最贵|平均|统计|一共|总共|"
-        r"多少个|数量|占比", s))
+        r"数量|占比|"
+        # 清单请求
+        r"列(?:出|一)?(?:来|下)|列出|都列|全列|"
+        r"所有机型|全部机型|所有的|全部的|都有哪些|都有什么", s))
+
+
+def _strip_reasoning(text):
+    """清掉回答里泄漏的**内部推理**（不是工具调用，是"我怎么想"）。
+
+    🔴 2026-12-02 实测「把所有机型列出来」，模型没调工具，直接输出：
+
+        库里没有「所有机型」这个说法 —— 它是按品类组织的。
+        要清单，就该说「把游戏本列出来」…
+        所以：**问所有，要先判是全库还是某品类**。
+        判据：品类词在问里，就按那个查；
+        ⚠️ 但注意：全库是 stats，不是 list
+
+    这些是它自己的思考过程，用户完全看不懂也不需要。
+
+    ⚠️ 提示词里已经写了「不要输出思考过程」，但 4B 模型不总听。
+       代码层兜住：按行过滤掉带这些标记的段落。
+
+    判据（实测归纳，宁可少删不可多删）：
+      · 行首是「判据：」「所以：」「所以我要」「⚠️ 但注意」「注意：」
+      · 行首是「要清单，就该」「「X」是泛泛的」这类自我解释
+      · 含「这句话」「这个问法」「用户在问」的元讨论
+    """
+    if not text:
+        return text
+    # 🔴 2026-12-02：**整段都在讲方法论 → 直接丢。**
+    #
+    #    实测「把所有机型列出来」，模型整段输出：
+    #      「库里没有「所有机型」这个说法 —— 它是按品类组织的。
+    #        没有品类词，就查全库。
+    #        「列」是输出动作，「统计」是处理动作。
+    #        （这是在教你怎么判，不是在说答案。）」
+    #    —— 用户问的是清单，它给的是一篇方法论。
+    #    这种整段丢，比逐行删干净（逐行删会留残渣）。
+    _ALL_META = re.compile(
+        r"库里没有「[^」]*」这个说法|"
+        r"这个说法 —— 它是按|"
+        r"是在教你怎么|不是在说答案|"
+        r"是输出动作|是处理动作")
+    if len(_ALL_META.findall(str(text))) >= 2:
+        return ""
+    _PAT = re.compile(
+        r"^\s*(?:"
+        r"判据[:：]|所以[:：]|所以我要|所以我(?=要|该|得|需要)|"
+        r"⚠️\s*但注意|"
+        r"要清单[，,]\s*就该|"
+        r"「[^」]*」是泛泛的|"
+        r"这句(?:话|问法)|这个问法|用户在问|用户说的|"
+        r"我(?:应该|要|需要|得)(?:先|再|去)|"
+        r"先判|先看(?:一下)?是|先查(?:一下)?是"
+        r")")
+    # ⚠️ 不要删「注意：」—— 那是给用户的正常提醒
+    #    （「注意：这台内存是板载的，不能升级」是有效信息）
+    #    只删带 ⚠️ 符号且讲方法论的「⚠️ 但注意：全库是 stats，不是 list」
+    _kept = []
+    for ln in str(text).split("\n"):
+        if _PAT.match(ln):
+            continue
+        # 含元讨论但不像正常回答的长句，也丢
+        if len(ln) > 20 and re.search(
+                r"(这句话|这个问法|用户(?:在问|说的)|判据是|我判断)", ln):
+            continue
+        # 🔴 补充判据：整行在讨论"该怎么问/该查什么工具"
+        #    实测残留「查全库是 stats，不是 list」「要清单，就该说…」
+        if re.search(r"(?:是\s*stats|不是\s*list|不是\s*stats|"
+                     r"该说「|要清单[，,]|就要查全库|"
+                     r"把问题变成「)", ln):
+            continue
+        # 🔴 2026-12-02 补充：**元讨论**（讲自己怎么想的）
+        #    实测「（这是在教你怎么判，不是在说答案。）」
+        #         「「列」是输出动作，「统计」是处理动作。」
+        if re.search(r"(?:这是在教|不是在说答案|"
+                     r"是输出动作|是处理动作|"
+                     r"就查全库|没有品类词，就)", ln):
+            continue
+        # 括号里整句在讲方法论 → 丢
+        if re.fullmatch(r"\s*[（(][^）)]*(?:教你怎么|不是在说|动作|判据)[^）)]*[）)]\s*",
+                        ln):
+            continue
+        _kept.append(ln)
+    out = "\n".join(_kept).strip()
+    # 🔴 2026-12-02：**逐行删不够，会留残渣。**
+    #
+    #    实测清完剩下：
+    #      「问「有多少台」要 。问「平均多少钱」要 。问「最贵的」要 。」
+    #    —— 工具名被删了，句子变得不完整，比不删更糟。
+    #
+    #    判据：清完之后如果**大部分行都像方法论**（含「问「X」要」这种模板），
+    #    说明整段都是在讲它自己怎么想的 → 整段丢掉。
+    _lines = [x for x in out.split("\n") if x.strip()]
+    if _lines:
+        _meta = sum(1 for x in _lines if re.search(
+            r"要\s*search_models|要\s*stats|要\s*get_model|"
+            r"要\s*show_table|问「[^」]*」要|该说「|就要查", x))
+        if _meta >= max(2, len(_lines) * 0.4):
+            return ""
+    return out
 
 
 def _strip_tool_xml(text):
@@ -1493,6 +1599,20 @@ def answer(user_text, known=None, asked=None, last_stage=None,
     # 出口兜底：清掉任何残留的伪工具调用 XML
     reply = _strip_tool_xml(reply)
 
+    # 🔴 2026-12-02：**清掉泄漏的内部推理。**
+    #
+    #    实测「把所有机型列出来」，模型没调工具，直接输出
+    #    「所以：问所有要先判是全库还是某品类。判据：…」
+    #    —— 用户看不懂也不需要这些。
+    #    提示词里写了不要输出思考过程，但 4B 模型不总听。
+    if reply:
+        _before = len(reply)
+        _cleaned = _strip_reasoning(reply)
+        if _cleaned != reply:
+            print("[agent_pure] 清掉推理泄漏 %d → %d 字符"
+                  % (_before, len(_cleaned)), flush=True)
+            reply = _cleaned
+
     # 🔴 2026-12-02：**推荐了机型但没出表格 → 代码补一个。**
     #
     #    实测「预算6000，轻薄本，办公用」：
@@ -1577,6 +1697,42 @@ def answer(user_text, known=None, asked=None, last_stage=None,
                 reply = ""
         reply = ("\n\n".join(tables) +
                  (("\n\n" + reply) if reply.strip() else ""))
+    if not reply:
+        # 🔴 2026-12-02：**推理被清空 → 说明模型压根没答用户。**
+        #
+        #    实测「把所有机型列出来」：模型输出一整段自我推理，
+        #    被 _strip_reasoning 清空后变成空回答。
+        #    这时候给一句兜底话术是糊弄 —— 用户问的是清单。
+        #
+        #    如果这轮压根没调工具，就替它查一次（统计类/清单类）。
+        #    宁可多查一次，也不要回「换个说法」。
+        if not used and _looks_statistical(user_text):
+            try:
+                _r = __import__("pure_tools").t_search_models(limit=10)
+                _j = json.loads(_r)
+                if _j.get("items"):
+                    print("[agent_pure] 回答被清空且没查数据，代为查询一次",
+                          flush=True)
+                    _objs = []
+                    _by_name = {display_name(o): o
+                                for o in build_index()["pool"]}
+                    for _it in _j["items"][:10]:
+                        _o = _by_name.get(_it.get("name"))
+                        if _o is not None:
+                            _objs.append(_o)
+                            _c = to_card(_o)
+                            if _c["url"] and not any(
+                                    c.get("url") == _c["url"]
+                                    for c in cards):
+                                cards.append(_c)
+                    if _objs:
+                        tables.append(
+                            __import__("pure_tools").render_table_by_obj(
+                                _objs))
+                        reply = ("库里一共 %d 台，前 %d 台如下。"
+                                 % (_j.get("total", 0), len(_objs)))
+            except Exception as _e:                          # noqa: BLE001
+                print("[agent_pure] 代查失败：%r" % (_e,), flush=True)
     if not reply:
         reply = "这个我没查到，换个说法或者告诉我更多条件？"
 
