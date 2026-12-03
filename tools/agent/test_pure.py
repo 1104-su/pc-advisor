@@ -431,6 +431,139 @@ ck("server 空 text 不返回 400", '{"error": "empty text"}' not in _srv)
 
 print()
 print("=" * 80)
+print("二k、数据层核心函数（此前零覆盖）")
+print("=" * 80)
+# 🔴 2026-12-02 自查发现：agent_pure 有 12 个公开函数，
+#    7 个在测试里一次都没被提到，包括 lookup_by_name / fmt_offer / norm_gpu。
+#    这些是数据层的地基，坏了上层全歪。
+
+# ① norm_gpu：库里 RTX5060 / RTX 5060 / 核显 / 集显 混着，必须归一
+for _raw, _want in (("RTX 5060", "RTX 5060"), ("RTX5060", "RTX 5060"),
+                    ("rtx 5060", "RTX 5060"), ("核显", "核显"),
+                    ("集显", "核显"), ("", "")):
+    _got = AP.norm_gpu(_raw)
+    ck("norm_gpu(%r) = %r" % (_raw, _want), _got == _want, "得到 %r" % _got)
+
+# ② tokenize：中英文边界要切开
+_t = AP.tokenize("联想拯救者RTX5060")
+ck("tokenize 切开中英文", len(_t) >= 2, str(_t))
+ck("tokenize 保留型号", any("5060" in str(x) for x in _t), str(_t))
+
+# ③ fmt_offer：一台机器一行，要有名字/价格/链接
+_o = [x for x in AP.build_index()["pool"] if x.get("url")][0]
+_line = AP.fmt_offer(_o)
+ck("fmt_offer 含名字", (_o.get("name") or "")[:6] in _line, _line[:50])
+ck("fmt_offer 含价格", "¥" in _line, _line[:50])
+ck("fmt_offer 含链接", "http" in _line, _line[:50])
+
+# ④ lookup_by_name：口语简称要能命中
+for _q, _kw in (("小新16", "小新"), ("拯救者R9000P", "拯救者"),
+                ("天选", "天选")):
+    _r = AP.lookup_by_name(_q, 3)
+    ck("lookup_by_name(%r) 有结果" % _q, len(_r) > 0, "%d 台" % len(_r))
+    if _r:
+        ck("lookup_by_name(%r) 命中 %s" % (_q, _kw),
+           any(_kw in (x.get("name") or "") for x in _r),
+           str([(x.get("name") or "")[:16] for x in _r[:2]]))
+
+# ⑤ lookup_parts：配件清单，只返回有 url 的
+_parts, _label = AP.lookup_parts("gpu", 5)
+ck("lookup_parts(gpu) 有结果", len(_parts) > 0, "%d 个" % len(_parts))
+ck("lookup_parts 都有 url", all(x.get("url") for x in _parts))
+ck("lookup_parts 有 label", bool(_label), _label)
+
+# ⑥ answer 的边界：空输入不能崩
+_r = AP.answer("", known={}, history=[], session_id="edge1")
+ck("answer 空输入不崩", bool((_r.get("reply") or "").strip()),
+   (_r.get("reply") or "")[:40])
+
+# ⑦ warmup 不抛异常（模型可能没起，允许失败但不许崩）
+try:
+    AP.warmup()
+    ck("warmup 正常返回", True)
+except Exception as _e:
+    ck("warmup 正常返回", False, repr(_e)[:50])
+
+print()
+print("=" * 80)
+print("二l、推理泄漏清理（提示词管不住时靠代码兜底）")
+print("=" * 80)
+# 🔴 2026-12-02 实测「把所有机型列出来」，模型没调工具，整段输出方法论：
+#      「库里没有「所有机型」这个说法 —— 它是按品类组织的。
+#        没有品类词，就查全库。
+#        「列」是输出动作，「统计」是处理动作。
+#        （这是在教你怎么判，不是在说答案。）」
+#    SYS 里写了「不要输出思考过程」，但 4B 模型不总听。
+
+_LEAKS = [
+    "判据：品类词在问里",
+    "所以：要先判品类",
+    "所以我该先查全库",
+    "要清单，就该说「把游戏本列出来」",
+    "「所有」是泛泛的",
+    "（这是在教你怎么判，不是在说答案。）",
+]
+for _t in _LEAKS:
+    ck("清理「%s」" % _t[:16], AP._strip_reasoning(_t) == "",
+       repr(AP._strip_reasoning(_t))[:30])
+
+# 整段方法论要整段丢（逐行删会留残渣）
+_META = ("库里没有「所有机型」这个说法 —— 它是按品类组织的。\n"
+         "「列」是输出动作，「统计」是处理动作。\n"
+         "（这是在教你怎么判，不是在说答案。）")
+ck("整段方法论整段丢", AP._strip_reasoning(_META) == "",
+   repr(AP._strip_reasoning(_META))[:40])
+
+# 正常回答不能被误删
+_KEEP = [
+    "注意：这台内存是板载的，不能升级。",
+    "所以推荐这台，因为显卡更强。",
+    "库里一共 227 台，游戏本 117 台。",
+    "联想拯救者R9000P ¥7999，RTX3060 独显。",
+    "这台重 2.59kg，背着通勤会累。",
+]
+for _t in _KEEP:
+    ck("正常回答保留「%s」" % _t[:14],
+       AP._strip_reasoning(_t) == _t, AP._strip_reasoning(_t)[:30])
+
+# 清单请求要被识别成"该查数据"
+for _q in ("把所有机型列出来", "列出全部", "都有哪些"):
+    ck("「%s」识别为要查数据" % _q, AP._looks_statistical(_q))
+for _q in ("你好", "谢谢", "推荐一台打游戏的"):
+    ck("「%s」不误判" % _q, not AP._looks_statistical(_q))
+
+print()
+print("=" * 80)
+print("二m、纯情绪输入走快路径（不调模型）")
+print("=" * 80)
+# 🔴 2026-12-02 实测「太贵了」：模型陷入死循环，单次调用 13.5 秒、
+#    输出 818 字符的自我推理（同一句重复 4 遍），清理后还得重问，
+#    整条请求 14 秒 —— 用户等 14 秒得到一句「想要什么价位？」。
+#
+#    这类输入语义明确、回应也明确：问预算区间。没必要花 14 秒让模型想。
+
+import time as _time
+
+_QUICK = ["太贵了", "再便宜点", "换个别的", "好贵", "不合适"]
+for _q in _QUICK:
+    _t0 = _time.time()
+    _r = AP.answer(_q, known={}, history=[], session_id="qk" + _q[:2])
+    _ms = (_time.time() - _t0) * 1000
+    _rep = (_r.get("reply") or "").strip()
+    ck("「%s」有回答" % _q, bool(_rep), _rep[:30])
+    ck("「%s」不调工具（快路径）" % _q,
+       not (_r.get("tools_used") or []), str(_r.get("tools_used")))
+    ck("「%s」足够快（<200ms）" % _q, _ms < 200, "%.0fms" % _ms)
+
+# 带信息的输入不能被快路径拦掉（要走模型查数据）
+for _q in ("太贵了，5000以内有什么", "预算8000", "换一个联想的"):
+    _r = AP.answer(_q, known={}, history=[], session_id="qk2" + _q[:2])
+    ck("「%s」没被快路径误拦" % _q[:14],
+       bool(_r.get("tools_used")) or len(_r.get("reply") or "") > 20,
+       str([t["tool"] for t in (_r.get("tools_used") or [])]))
+
+print()
+print("=" * 80)
 print("三、工具：show_table 渲染（模型挑、代码排版）")
 print("=" * 80)
 

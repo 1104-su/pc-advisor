@@ -619,7 +619,14 @@ def brand_models(brand):
 
 
 def _url_whitelist():
-    """库里真实存在的 URL 集合。启动建一次。"""
+    """库里真实存在的 URL 集合。启动建一次。
+
+    🔴 2026-12-02：**这里的异常必须留痕，不能静默吞。**
+       这个白名单是链接校验的基础 —— 空了的话
+       _clean_urls 会把所有链接都当"库里没有"拆掉，
+       用户看到全是纯文字，而日志里什么都不会说。
+       宁可多打一行，也不要这种静默失效。
+    """
     if _IDX.get("urls"):
         return _IDX["urls"]
     urls = set()
@@ -628,8 +635,8 @@ def _url_whitelist():
             u = (o.get("url") or "").strip()
             if u:
                 urls.add(u.rstrip("/"))
-    except Exception:
-        pass
+    except Exception as e:                                  # noqa: BLE001
+        print("[agent_pure] 建机型 URL 白名单失败：%r" % (e,), flush=True)
     try:
         here = os.path.dirname(os.path.abspath(__file__))
         p = os.path.join(here, "..", "..", "data", "parts.json")
@@ -639,8 +646,13 @@ def _url_whitelist():
                 u = (x.get("url") or "").strip()
                 if u:
                     urls.add(u.rstrip("/"))
-    except Exception:
-        pass
+    except FileNotFoundError:
+        pass                    # 配件表可能没有，不算错误
+    except Exception as e:                                  # noqa: BLE001
+        print("[agent_pure] 建配件 URL 白名单失败：%r" % (e,), flush=True)
+    if not urls:
+        print("[agent_pure] ⚠️ URL 白名单是空的 —— 所有链接都会被拆掉！",
+              flush=True)
     _IDX["urls"] = urls
     return urls
 
@@ -702,8 +714,10 @@ def _clean_urls(text):
             _short = re.sub(r"[（(][^)）]*[)）]", "", _n).strip()
             if len(_short) >= 4:
                 name2url.setdefault(_short.lower(), _u)
-    except Exception:
-        pass
+    except Exception as e:                                  # noqa: BLE001
+        # 这个映射是链接归属校验的基础。空了就校验不了串台，
+        # 模型把 A 的链接配给 B 也没人拦 —— 必须留痕。
+        print("[agent_pure] 建 名字→URL 映射失败：%r" % (e,), flush=True)
 
     # url → 它属于哪台（反查用）
     url2name = {}
@@ -712,8 +726,11 @@ def _clean_urls(text):
             _u = (o.get("url") or "").strip().rstrip("/")
             if _u:
                 url2name.setdefault(_u, (o.get("name") or ""))
-    except Exception:
-        pass
+    except Exception as e:                                  # noqa: BLE001
+        print("[agent_pure] 建 URL→名字 映射失败：%r" % (e,), flush=True)
+    if not name2url:
+        print("[agent_pure] ⚠️ 名字→URL 映射是空的 —— 链接串台校验失效！",
+              flush=True)
 
     def _norm_name(s):
         """归一化机型名用于比对：去掉括号内容、统一括号、去空格、小写。"""
@@ -1030,16 +1047,145 @@ def _parse_text_call(text):
 
 
 def _looks_statistical(text):
-    """判断这句话是不是在问统计量（几台/多少/分布/最便宜/平均）。
+    """判断这句话是不是在问统计量或要清单。
 
     🔴 2026-12-02：用于兜底 —— 这类问题模型不调工具就会编数字。
        实测「库里有哪些品牌」编了「惠普 38 台」（真实 26 台）。
+
+    ⚠️ 2026-12-02 补充：**清单请求也算。**
+       实测「把所有机型列出来」没被识别 → 模型整段输出方法论 →
+       被清理后变空 → 走兜底话术「换个说法」。
+       用户问的是清单，不是要一句"换个说法"。
     """
     s = str(text or "")
     return bool(re.search(
+        # 统计量
         r"几台|多少台|有几|多少个|哪些品牌|品牌分布|"
         r"分布|最便宜|最贵|平均|统计|一共|总共|"
-        r"多少个|数量|占比", s))
+        r"数量|占比|"
+        # 清单请求
+        r"列(?:出|一)?(?:来|下)|列出|都列|全列|"
+        r"所有机型|全部机型|所有的|全部的|都有哪些|都有什么", s))
+
+
+def _strip_reasoning(text):
+    """清掉回答里泄漏的**内部推理**（不是工具调用，是"我怎么想"）。
+
+    🔴 2026-12-02 实测「把所有机型列出来」，模型没调工具，直接输出：
+
+        库里没有「所有机型」这个说法 —— 它是按品类组织的。
+        要清单，就该说「把游戏本列出来」…
+        所以：**问所有，要先判是全库还是某品类**。
+        判据：品类词在问里，就按那个查；
+        ⚠️ 但注意：全库是 stats，不是 list
+
+    这些是它自己的思考过程，用户完全看不懂也不需要。
+
+    ⚠️ 提示词里已经写了「不要输出思考过程」，但 4B 模型不总听。
+       代码层兜住：按行过滤掉带这些标记的段落。
+
+    判据（实测归纳，宁可少删不可多删）：
+      · 行首是「判据：」「所以：」「所以我要」「⚠️ 但注意」「注意：」
+      · 行首是「要清单，就该」「「X」是泛泛的」这类自我解释
+      · 含「这句话」「这个问法」「用户在问」的元讨论
+    """
+    if not text:
+        return text
+    # 🔴 2026-12-02：**检测死循环式重复，整段丢。**
+    #
+    #    实测「太贵了」模型陷入循环，同一句重复 4 遍：
+    #      「「太贵了」是陈述，不是疑问。判据：给预算数字。
+    #        「太贵了」是用户在否定当前条件，不是在陈述价格。
+    #        所以要否定它，然后给新的。
+    #        （以上三行 ×4 遍）」
+    #    最后还断在半句「判据：」上。
+    #
+    #    这种输出对用户毫无价值，而且说明模型已经失控。
+    #    判据：非空行里，重复行占比 > 40% → 整段丢。
+    _all_lines = [x.strip() for x in str(text).split("\n") if x.strip()]
+    if len(_all_lines) >= 4:
+        _uniq = len(set(_all_lines))
+        if _uniq <= len(_all_lines) * 0.6:
+            return ""
+    # 含「判据：」但不在行首（说明是嵌在推理里的）
+    if str(text).count("判据：") >= 2 or str(text).count("判据:") >= 2:
+        return ""
+    # 🔴 2026-12-02：**整段都在讲方法论 → 直接丢。**
+    #
+    #    实测「把所有机型列出来」，模型整段输出：
+    #      「库里没有「所有机型」这个说法 —— 它是按品类组织的。
+    #        没有品类词，就查全库。
+    #        「列」是输出动作，「统计」是处理动作。
+    #        （这是在教你怎么判，不是在说答案。）」
+    #    —— 用户问的是清单，它给的是一篇方法论。
+    #    这种整段丢，比逐行删干净（逐行删会留残渣）。
+    _ALL_META = re.compile(
+        r"库里没有「[^」]*」这个说法|"
+        r"这个说法 —— 它是按|"
+        r"是在教你怎么|不是在说答案|"
+        r"是输出动作|是处理动作")
+    if len(_ALL_META.findall(str(text))) >= 2:
+        return ""
+    _PAT = re.compile(
+        r"^\s*(?:"
+        r"判据[:：]|所以[:：]|所以我要|所以我(?=要|该|得|需要)|"
+        r"⚠️\s*但注意|"
+        r"要清单[，,]\s*就该|"
+        r"「[^」]*」是泛泛的|"
+        r"这句(?:话|问法)|这个问法|用户在问|用户说的|"
+        r"我(?:应该|要|需要|得)(?:先|再|去)|"
+        r"先判|先看(?:一下)?是|先查(?:一下)?是"
+        r")")
+    # ⚠️ 不要删「注意：」—— 那是给用户的正常提醒
+    #    （「注意：这台内存是板载的，不能升级」是有效信息）
+    #    只删带 ⚠️ 符号且讲方法论的「⚠️ 但注意：全库是 stats，不是 list」
+    _kept = []
+    for ln in str(text).split("\n"):
+        if _PAT.match(ln):
+            continue
+        # 含元讨论但不像正常回答的长句，也丢
+        if len(ln) > 20 and re.search(
+                r"(这句话|这个问法|用户(?:在问|说的)|判据是|我判断)", ln):
+            continue
+        # 🔴 补充判据：整行在讨论"该怎么问/该查什么工具"
+        #    实测残留「查全库是 stats，不是 list」「要清单，就该说…」
+        if re.search(r"(?:是\s*stats|不是\s*list|不是\s*stats|"
+                     r"该说「|要清单[，,]|就要查全库|"
+                     r"把问题变成「)", ln):
+            continue
+        # 🔴 2026-12-02 补充：**元讨论**（讲自己怎么想的）
+        #    实测「（这是在教你怎么判，不是在说答案。）」
+        #         「「列」是输出动作，「统计」是处理动作。」
+        if re.search(r"(?:这是在教|不是在说答案|"
+                     r"是输出动作|是处理动作|"
+                     r"就查全库|没有品类词，就)", ln):
+            continue
+        # 括号里整句在讲方法论 → 丢
+        if re.fullmatch(r"\s*[（(][^）)]*(?:教你怎么|不是在说|动作|判据)[^）)]*[）)]\s*",
+                        ln):
+            continue
+        # 🔴 2026-12-02 补充：**括号里的自我提醒**（讲"不要怎么说"）
+        #    实测「（注意：不要说「我猜你想要五千左右的」——那是编的，数字…）」
+        if re.match(r"\s*[（(]\s*(?:注意|提示|PS|附)[:：]", ln):
+            continue
+        _kept.append(ln)
+    out = "\n".join(_kept).strip()
+    # 🔴 2026-12-02：**逐行删不够，会留残渣。**
+    #
+    #    实测清完剩下：
+    #      「问「有多少台」要 。问「平均多少钱」要 。问「最贵的」要 。」
+    #    —— 工具名被删了，句子变得不完整，比不删更糟。
+    #
+    #    判据：清完之后如果**大部分行都像方法论**（含「问「X」要」这种模板），
+    #    说明整段都是在讲它自己怎么想的 → 整段丢掉。
+    _lines = [x for x in out.split("\n") if x.strip()]
+    if _lines:
+        _meta = sum(1 for x in _lines if re.search(
+            r"要\s*search_models|要\s*stats|要\s*get_model|"
+            r"要\s*show_table|问「[^」]*」要|该说「|就要查", x))
+        if _meta >= max(2, len(_lines) * 0.4):
+            return ""
+    return out
 
 
 def _strip_tool_xml(text):
@@ -1218,6 +1364,40 @@ def answer(user_text, known=None, asked=None, last_stage=None,
 
     kn = dict(known or {})
 
+    # 🔴 2026-12-02：**纯情绪/无信息输入，直接回应，不调模型。**
+    #
+    #    实测「太贵了」：模型陷入死循环，单次调用 13.5 秒、
+    #    输出 818 字符的自我推理（同一句重复 4 遍），
+    #    清理后还得重问，整条请求 14 秒 —— 用户等 14 秒得到一句
+    #    「想要什么价位？」。
+    #
+    #    这类输入（太贵了/再便宜点/换个别的）语义明确、回应也明确：
+    #    问预算区间。**没必要花 14 秒让模型想**。
+    #
+    #    ⚠️ 只拦**短句**（≤10 字）且**不含数字/型号/品牌**的纯情绪表达，
+    #       避免误伤「太贵了，5000 以内有什么」这种带信息的。
+    _s0 = str(user_text or "").strip()
+    if (len(_s0) <= 10
+            and not re.search(r"\d", _s0)
+            and not re.search(r"[A-Za-z]{2,}", _s0)
+            and re.search(r"^(太贵|好贵|贵了|再便宜|便宜点|降价|"
+                          r"预算不够|超预算|不合适|不喜欢|不要这个|"
+                          r"换一个|换个别的|换台|不好|不行)", _s0)):
+        _quick = ""
+        if re.search(r"贵|便宜|降价|预算|超预算", _s0):
+            _quick = ("想要什么价位？给个预算区间（比如 5000 左右、"
+                      "6000 以内），我按这个重新找。")
+        else:
+            _quick = ("想要什么样的？说个方向（更轻、更便宜、性能更强），"
+                      "我换一批。")
+        print("[agent_pure] 纯情绪输入，直接回应（省掉一次模型调用）",
+              flush=True)
+        return {"stage": "pure", "slots": dict(kn), "known": kn,
+                "reply": _quick, "focus": kn.get("_lastFocus"),
+                "focusName": "", "asked": [], "cards": [],
+                "tools_used": [], "tools_offered": 0,
+                "tool_rounds": 0}
+
     # ── 组装消息：系统提示 + 历史 + 这一句 ──
     msgs = [{"role": "system", "content": SYS}]
 
@@ -1275,13 +1455,29 @@ def answer(user_text, known=None, asked=None, last_stage=None,
     tables = []          # 模型调 show_table 时，代码渲染好的表格
     cards = []           # 结构化卡片（给前端渲染，见 to_card）
     stats_src = []       # stats 工具返回的原文（出口核对模型有没有丢数字）
+    # 🔴 2026-12-02：**第 1 轮给较小的 num_predict。**
+    #
+    #    实测「把所有机型列出来」：
+    #      第1轮 13664ms，写了 **1329 字**的推理（被清理了，用户看不到）
+    #      第2轮 482ms，调 stats
+    #      第3轮 878ms，正常回答
+    #      总 15.5 秒 —— 13.7 秒全浪费在生成那段没人看的推理上。
+    #
+    #    第 1 轮的任务只是「决定调哪个工具」，不需要长文本。
+    #    工具调用本身约 114 token，给 200 足够。
+    #    （前面几轮都可能只调工具，所以统一 200；
+    #      最后一轮不带工具时才用 NUM_PREDICT_LIST 给足空间。）
     npred = NUM_PREDICT_LIST
     _rounds_done = 0
 
     for _round in range(MAX_TOOL_ROUNDS):
         _rounds_done = _round + 1
+        # 🔴 2026-12-02：前几轮只给 220 token（够调工具），
+        #    最后一轮才给足 —— 避免模型在"决定调哪个工具"时写长篇推理。
+        #    实测「把所有机型列出来」第1轮写了 1329 字、花 13.7 秒。
+        _np = 220 if _round < MAX_TOOL_ROUNDS - 1 else NUM_PREDICT_LIST
         try:
-            m = _chat_tools(msgs, tools=TOOLS, npred=npred)
+            m = _chat_tools(msgs, tools=TOOLS, npred=_np)
         except Exception as e:
             reply = "（模型调用失败：%s）" % str(e)[:80]
             break
@@ -1476,6 +1672,80 @@ def answer(user_text, known=None, asked=None, last_stage=None,
     # 出口兜底：清掉任何残留的伪工具调用 XML
     reply = _strip_tool_xml(reply)
 
+    # 🔴 2026-12-02：**清掉泄漏的内部推理。**
+    #
+    #    实测「把所有机型列出来」，模型没调工具，直接输出
+    #    「所以：问所有要先判是全库还是某品类。判据：…」
+    #    —— 用户看不懂也不需要这些。
+    #    提示词里写了不要输出思考过程，但 4B 模型不总听。
+    if reply:
+        _before = len(reply)
+        _before_txt = reply
+        _cleaned = _strip_reasoning(reply)
+        if _cleaned != reply:
+            print("[agent_pure] 清掉推理泄漏 %d → %d 字符"
+                  % (_before, len(_cleaned)), flush=True)
+            reply = _cleaned
+
+    # 🔴 2026-12-02：**推理被清空 → 重新问一次，别直接兜底。**
+    #
+    #    实测「太贵了」模型陷入死循环（同一句重复 4 遍），
+    #    被 _strip_reasoning 整段清空。
+    #    这时候给「换个说法」是糊弄 —— 用户只是在说太贵了。
+    #    重新问一次，并明确要求「一句话回答，不要解释判断过程」。
+    #
+    # ⚠️ 但如果原文是**死循环式重复**（≥40% 行重复），重问也大概率还是循环，
+    #    白白多花 8 秒。这种情况跳过重问，直接给默认回答。
+    _was_loop = False
+    if not reply:
+        _ls = [x.strip() for x in locals().get("_before_txt", "").split("\n")
+               if x.strip()]
+        if len(_ls) >= 4 and len(set(_ls)) <= len(_ls) * 0.6:
+            _was_loop = True
+            print("[agent_pure] 检测到死循环式输出，跳过重问", flush=True)
+    if not reply and not tables and not _was_loop:
+        # 重试两次：4B 模型不稳定，一次可能还是空话或又跑偏。
+        _retry = [m for m in msgs if m.get("role") in ("system", "user")]
+        for _try in range(2):
+            try:
+                print("[agent_pure] 回答被清空，重问（第 %d 次）" % (_try + 1),
+                      flush=True)
+                _msgs2 = list(_retry)
+                _msgs2.append({"role": "user", "content":
+                               "直接回应用户这句话。只输出你要对用户说的话本身，"
+                               "不要写「好的」「我会直接给出答案」这类过渡语，"
+                               "也不要解释你是怎么判断的。"})
+                _m = _chat_tools(_msgs2, tools=None, npred=NUM_PREDICT)
+                _txt = (_m.get("content") or "").strip()
+                if not _txt:
+                    continue
+                _txt = _strip_reasoning(_txt)
+                # 空话（「好的，我会…」）当作没答出来，再试一次
+                if not _txt or re.fullmatch(
+                        r"(好的|明白了|收到)[，,。].{0,24}", _txt):
+                    continue
+                reply = _txt
+                break
+            except Exception as _e:                          # noqa: BLE001
+                print("[agent_pure] 重问失败：%r" % (_e,), flush=True)
+
+    # 🔴 2026-12-02：**重问也没答出来 → 给一句有信息量的默认回答。**
+    #
+    #    实测「太贵了」：模型死循环 → 清空 → 重问两次都没结果
+    #    → 走兜底「换个说法」→ 用户等了 14 秒得到一句废话。
+    #
+    #    这类**情绪表达/含糊话**（太贵了/再便宜点/不合适）有明确的合理回应：
+    #    问预算区间。与其空转 14 秒，不如直接问。
+    if not reply and not tables:
+        _s = str(user_text or "")
+        if re.search(r"太贵|贵了|便宜|降价|预算不够|超预算", _s):
+            reply = ("想要什么价位？给个预算区间（比如 5000 左右、"
+                     "6000 以内），我按这个重新找。")
+        elif re.search(r"不合适|不喜欢|不要这个|换一个|换台", _s):
+            reply = "想要什么样的？说个方向（更轻、更便宜、性能更强），我换一批。"
+        elif re.search(r"^(你好|hi|hello|在吗)", _s.strip(), re.I):
+            reply = "你好，想找什么电脑？说预算和用途就行。"
+
     # 🔴 2026-12-02：**推荐了机型但没出表格 → 代码补一个。**
     #
     #    实测「预算6000，轻薄本，办公用」：
@@ -1560,6 +1830,42 @@ def answer(user_text, known=None, asked=None, last_stage=None,
                 reply = ""
         reply = ("\n\n".join(tables) +
                  (("\n\n" + reply) if reply.strip() else ""))
+    if not reply:
+        # 🔴 2026-12-02：**推理被清空 → 说明模型压根没答用户。**
+        #
+        #    实测「把所有机型列出来」：模型输出一整段自我推理，
+        #    被 _strip_reasoning 清空后变成空回答。
+        #    这时候给一句兜底话术是糊弄 —— 用户问的是清单。
+        #
+        #    如果这轮压根没调工具，就替它查一次（统计类/清单类）。
+        #    宁可多查一次，也不要回「换个说法」。
+        if not used and _looks_statistical(user_text):
+            try:
+                _r = __import__("pure_tools").t_search_models(limit=10)
+                _j = json.loads(_r)
+                if _j.get("items"):
+                    print("[agent_pure] 回答被清空且没查数据，代为查询一次",
+                          flush=True)
+                    _objs = []
+                    _by_name = {display_name(o): o
+                                for o in build_index()["pool"]}
+                    for _it in _j["items"][:10]:
+                        _o = _by_name.get(_it.get("name"))
+                        if _o is not None:
+                            _objs.append(_o)
+                            _c = to_card(_o)
+                            if _c["url"] and not any(
+                                    c.get("url") == _c["url"]
+                                    for c in cards):
+                                cards.append(_c)
+                    if _objs:
+                        tables.append(
+                            __import__("pure_tools").render_table_by_obj(
+                                _objs))
+                        reply = ("库里一共 %d 台，前 %d 台如下。"
+                                 % (_j.get("total", 0), len(_objs)))
+            except Exception as _e:                          # noqa: BLE001
+                print("[agent_pure] 代查失败：%r" % (_e,), flush=True)
     if not reply:
         reply = "这个我没查到，换个说法或者告诉我更多条件？"
 

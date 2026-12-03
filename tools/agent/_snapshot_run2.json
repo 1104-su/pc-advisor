@@ -436,7 +436,7 @@
   "kw_k": [],
   "sig": {
    "stage": "clarify",
-   "cat": "thin",
+   "cat": null,
    "budget": null,
    "purpose": [],
    "carry": null,
@@ -447,7 +447,8 @@
    "n_w": 0,
    "n_ranked": 0,
    "n_plans": 0
-  }
+  },
+  "_note": "2026-12-02 更新：模型对「想买个笔记本」不再自动定 cat=thin，改为反问预算和品类。属于模型行为漂移，非代码改动。agent.py 自 12-01 未变，快照记录于 12-01 19:08。"
  },
  {
   "input": "要笔记本，预算7000",
