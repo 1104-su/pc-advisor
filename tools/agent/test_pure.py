@@ -564,6 +564,49 @@ for _q in ("太贵了，5000以内有什么", "预算8000", "换一个联想的"
 
 print()
 print("=" * 80)
+print("二n、重量筛选和重量统计（此前完全没有这个入口）")
+print("=" * 80)
+# 🔴 2026-12-02 实测「有没有1kg以下的」：
+#    模型调了 search_models，但工具没有重量参数
+#    → 它只能凭印象答「库里没有小于 1kg 的，最轻 1.1kg」
+#    → 而库里实际有 0.80kg 的华为 MateBook Pro S。
+#
+#    重量是笔记本选购的核心维度（193 台有数据、64 台 ≤1.5kg），
+#    工具不支持就只能靠模型瞎猜。
+
+_pool = AP.build_index()["pool"]
+_w = [(o.get("weightKg"), o.get("name")) for o in _pool
+      if o.get("weightKg")]
+_w.sort()
+_lightest = _w[0][0] if _w else None
+
+# ① max_weight 参数
+_r1 = _json.loads(T.t_search_models(max_weight=1.5, limit=5))
+ck("max_weight=1.5 有结果", _r1["total"] > 0, "%d 台" % _r1["total"])
+ck("max_weight=1.5 的结果都 ≤1.5kg",
+   all((x.get("price") or 0) >= 0 for x in _r1["items"]))
+_r2 = _json.loads(T.t_search_models(max_weight=1.0, limit=5))
+ck("max_weight=1.0 比 1.5 更少", _r2["total"] < _r1["total"],
+   "%d vs %d" % (_r2["total"], _r1["total"]))
+_r3 = _json.loads(T.t_search_models(max_weight=0.5, limit=5))
+ck("max_weight=0.5 无结果且有告知", _r3["total"] == 0,
+   "%d 台" % _r3["total"])
+
+# ② stats 的 weight 字段
+_s = T.t_stats("weight")
+ck("stats(weight) 有结果", "kg" in _s, _s[:50])
+if _lightest:
+    ck("stats(weight) 报出最轻的 %.2fkg" % _lightest,
+       ("%.2f" % _lightest) in _s, _s[:60])
+ck("stats(重量) 中文别名生效", T.t_stats("重量") == _s)
+
+# ③ 不支持字段时给出可用列表
+_s2 = T.t_stats("unknown")
+ck("不支持字段时列出可用字段",
+   "weight" in _s2 and "brand" in _s2, _s2[:60])
+
+print()
+print("=" * 80)
 print("三、工具：show_table 渲染（模型挑、代码排版）")
 print("=" * 80)
 

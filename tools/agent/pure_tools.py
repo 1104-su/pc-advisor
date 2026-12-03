@@ -31,6 +31,10 @@ import re
 import threading
 
 import agent_pure as AP
+# ⚠️ 重量必须走 core.effective_weight()，不能裸读 weightKg ——
+#    库里有「文本里写了重量但字段为空」的机型（实测 6 台）。
+#    test_weight 的 W8 专抓这个（判据漂移的结构性检查）。
+import core
 
 # 🔴 2026-12-01：**"最近一次搜索结果"要跟着会话走，不能是全局、也不能只跟线程。**
 #
@@ -107,6 +111,8 @@ TOOLS = [
                       "description": "最多返回几台，默认 15。用户说「前五台」就传 5"},
             "with_review": {"type": "boolean",
                             "description": "true 时每台附上规格推导的优缺点（用户问优缺点/怎么样时传）"},
+            "max_weight": {"type": "number",
+                           "description": "重量上限（kg）。用户说「1.5kg以内」「要轻的」「别超1.3kg」就传 1.5 / 1.3。没提就不传"},
             "exclude": {"type": "array", "items": {"type": "string"},
                         "description": "排除项，如 ['amd'] ['intel'] ['nvidia'] 或品牌名 '联想'。"
                                        "用户说「不要amd」「不要联想」时传"},
@@ -120,11 +126,11 @@ TOOLS = [
         }, "required": ["name"]}}},
     {"type": "function", "function": {
         "name": "stats",
-        "description": "统计全库。例如「库里有哪些显卡」「联想有多少台」「平均价格」「32G 的有几台」。",
+        "description": "统计全库。例如「库里有哪些显卡」「联想有多少台」「平均价格」「32G 的有几台」「最轻的是哪个」「多重」。",
         "parameters": {"type": "object", "properties": {
             "field": {"type": "string",
-                      "enum": ["gpu", "cpu", "brand", "cat", "price"],
-                      "description": "要统计的字段"},
+                      "enum": ["gpu", "cpu", "brand", "cat", "price", "weight"],
+                      "description": "要统计的字段。weight=重量（含最轻的是哪台）"},
             "keyword": {"type": "string", "description": "额外关键词过滤，如 RTX5060"},
         }}, "required": ["field"]}},
     {"type": "function", "function": {
@@ -232,8 +238,16 @@ def _parse_budget(v):
 
 
 def t_search_models(keyword=None, budget=None, cat=None, limit=15,
-                    with_review=False, exclude=None):
+                    with_review=False, exclude=None, max_weight=None):
     """搜机型。纯筛选，不判断"用户想干嘛"。
+
+    🔴 2026-12-02：**新增 max_weight（重量上限，kg）。**
+       实测「有没有1kg以下的」：模型调了 search_models，
+       但工具没有重量参数 → 它只能凭印象答
+       「库里没有重量小于 1kg 的，最轻的是 1.1kg」
+       —— 而库里实际有 0.80kg 的华为 MateBook Pro S。
+       重量是笔记本选购的核心维度（193 台有数据、64 台 ≤1.5kg），
+       工具不支持就只能靠模型瞎猜。
 
     🔴🔴 2026-12-01 重构（用户：「要考虑本质，而不是见一个修一个」）
 
@@ -407,6 +421,30 @@ def t_search_models(keyword=None, budget=None, cat=None, limit=15,
             warnings.append(
                 "关键词「%s」在库里匹配不到任何机型，已忽略它、"
                 "按其他条件检索" % kw)
+
+    # ── 重量上限 ──
+    # 🔴 2026-12-02：重量是笔记本选购的核心维度，之前完全没有这个入口。
+    #    没有重量数据的机型**排除**（不能因为它没写重量就说它够轻）。
+    #
+    # ⚠️ 必须走 core.effective_weight()，不能裸读 weightKg ——
+    #    库里有「文本里写了重量但结构化字段为空」的机型（实测 6 台），
+    #    裸读会把它们当"没重量"排除掉。test_weight 的 W8 专抓这个。
+    if max_weight:
+        try:
+            _mw = float(max_weight)
+            before = len(hit)
+            _kept = []
+            for o in hit:
+                _w = core.effective_weight(o)
+                if _w and float(_w) <= _mw:
+                    _kept.append(o)
+            hit = _kept
+            if len(hit) < before:
+                dropped["max_weight"] = before - len(hit)
+            if not hit:
+                warnings.append("库里没有重量 ≤%gkg 的机型" % _mw)
+        except (TypeError, ValueError):
+            warnings.append("max_weight「%s」不是数字，已忽略" % max_weight)
 
     # ── 排除项 ──
     if exclude:
@@ -583,6 +621,7 @@ def t_stats(field, keyword=None):
         "cat": "cat", "品类": "cat", "类别": "cat", "类型": "cat",
         "category": "cat", "分类": "cat",
         "price": "price", "价格": "price", "价位": "price", "价钱": "price",
+        "weight": "weight", "重量": "weight", "轻重": "weight",
     }
     _f = _FIELD_ALIAS.get(str(field or "").strip().lower())
     if _f:
@@ -673,7 +712,26 @@ def t_stats(field, keyword=None):
         return _tail("共 %d 台，价格 ¥%g ~ ¥%g，中位 ¥%g，平均 ¥%.0f"
                      % (len(ps), ps[0], ps[-1], ps[len(ps) // 2],
                         sum(ps) / len(ps)))
-    return "不支持的统计字段：%s" % field
+    if field == "weight":
+        # 🔴 2026-12-02 新增：用户问「最轻的是哪个」「多重」时需要。
+        #    实测「最轻的笔记本是哪个」：模型调 stats(field='weight')
+        #    → 得到「不支持的统计字段」→ 它答「库里没有这个说法」。
+        #
+        # ⚠️ 走 core.effective_weight()，不裸读 weightKg（见 W8）。
+        ws = []
+        for o in pool:
+            _w = core.effective_weight(o)
+            if _w:
+                ws.append((float(_w), o.get("name") or ""))
+        ws.sort()
+        if not ws:
+            return _tail("没有重量数据。")
+        _light = [x for x in ws if x[0] <= 1.5]
+        return _tail("共 %d 台有重量数据，%.2fkg ~ %.2fkg，中位 %.2fkg；"
+                     "≤1.5kg 有 %d 台。最轻：%s %.2fkg"
+                     % (len(ws), ws[0][0], ws[-1][0], ws[len(ws) // 2][0],
+                        len(_light), ws[0][1][:24], ws[0][0]))
+    return "不支持的统计字段：%s（可用：brand/cat/gpu/cpu/price/weight）" % field
 
 
 def t_list_parts(kind):

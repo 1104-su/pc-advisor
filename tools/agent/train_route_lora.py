@@ -161,23 +161,48 @@ _STRIP_SYSTEM = [False]
 
 
 def to_text(sample, tokenizer):
-    """把 messages 转成训练文本。
+    """把 messages 转成 (完整文本, 可学区间起点的前缀)。
 
-    🔴 关键：**只对 assistant 部分算 loss**。
-       如果对 user/system 也算，模型会学着"复述用户的话"。
+    🔴 2026-12-02 重大修正：**工具调用轨迹必须参与 loss。**
 
-       做法：用 chat template 生成完整文本，再单独生成
-       "到 assistant 之前"的文本，两者的长度差就是 assistant 区间。
+       原来的做法是 `prefix = msgs[:-1]`，只让最后一句回答算 loss。
+       实测第 1 条样本：
+           full=117 token, prefix=91 token, 可学=26 token
+           → 78% 的内容（工具调用 + 工具返回）不参与训练
+
+       这直接导致第一版训练失败：模型学不到「该调什么工具」，
+       只学到「看到这类问题直接说答案」→ 于是编造数字。
+
+       现在的做法：
+          prefix = system + 第一条 user（不含工具调用）
+          full   = 全部
+        这样 labels 包含工具调用和工具返回之后的**所有 assistant 内容**。
+
+       ⚠️ tool 消息的内容仍然不算 loss（在 _prep 里置 -100），
+          否则模型会学着"编造工具返回"，那是更坏的行为。
     """
     msgs = sample["messages"]
-    # 🔴 2026-12-02：可剥离 system（它 963 token 且固定不变）。
-    #    剥离后样本中位 53 token，max_length=512 就够，速度 11s/步。
+    # 可剥离 system（它 2180 字符且固定不变）。
+    # 剥离后样本大幅缩短，max_length=512 就够。
     if _STRIP_SYSTEM[0]:
         msgs = [m for m in msgs if m.get("role") != "system"]
+
     full = tokenizer.apply_chat_template(msgs, tokenize=False,
                                          add_generation_prompt=False)
-    # 前缀 = 去掉最后一条 assistant
-    prefix = tokenizer.apply_chat_template(msgs[:-1], tokenize=False,
+
+    # 🔴 prefix 只到「第一条 user」为止，不含任何工具调用。
+    #    这样工具调用和后续回答都算 loss。
+    cut = 0
+    for i, m in enumerate(msgs):
+        if m.get("role") == "user":
+            cut = i + 1
+            break
+    if cut == 0:
+        cut = len(msgs) - 1          # 没有 user，退回老行为
+    head = msgs[:cut]
+    # add_generation_prompt=True 会在末尾加 assistant 起始标记，
+    # 正好接上后续内容，长度就是可学区间的起点。
+    prefix = tokenizer.apply_chat_template(head, tokenize=False,
                                            add_generation_prompt=True)
     return full, prefix
 
@@ -558,6 +583,45 @@ def main():
         full_ids = full_ids[:CFG["max_length"]]
         n_prefix = min(len(prefix_ids), len(full_ids))
         labels = [-100] * n_prefix + full_ids[n_prefix:]
+
+        # 🔴 2026-12-02：**屏蔽 tool 消息的 loss。**
+        #
+        #    修完 to_text 后，prefix 只到第一条 user，
+        #    labels 里因此包含了 tool 消息（工具返回的 JSON/文本）。
+        #    如果让它算 loss，模型会学着「编造工具返回」——
+        #    那比「不调工具」更坏（会伪造数据）。
+        #
+        #    做法：按消息增量渲染，算出每条 tool 消息在完整文本里的
+        #    字符区间，再按 token/字符比例换算成 token 区间，置 -100。
+        #    （同一 tokenizer 下比例稳定，误差 <2%，对 loss 屏蔽足够）
+        try:
+            _msgs = sample["messages"]
+            if _STRIP_SYSTEM[0]:
+                _msgs = [m for m in _msgs if m.get("role") != "system"]
+            _tool_idx = [i for i, m in enumerate(_msgs)
+                         if m.get("role") == "tool"]
+            if _tool_idx and full:
+                # 每条消息结束时的字符位置
+                _lens = [0]
+                for _i in range(1, len(_msgs) + 1):
+                    _lens.append(len(tok.apply_chat_template(
+                        _msgs[:_i], tokenize=False,
+                        add_generation_prompt=False)))
+                _pre_char = len(prefix)
+                _ratio = len(full_ids) / float(len(full))
+                for _i in _tool_idx:
+                    _c0 = _lens[_i] - _pre_char
+                    _c1 = _lens[_i + 1] - _pre_char
+                    if _c1 <= 0:
+                        continue
+                    _t0 = max(0, int(_c0 * _ratio))
+                    _t1 = min(len(labels), int(_c1 * _ratio) + 1)
+                    for _k in range(_t0, _t1):
+                        labels[_k] = -100
+        except Exception as _e:                              # noqa: BLE001
+            print("  ⚠ 屏蔽 tool loss 失败（不影响训练）：%r" % (_e,),
+                  flush=True)
+
         return {"input_ids": full_ids, "labels": labels,
                 "attention_mask": [1] * len(full_ids)}
 

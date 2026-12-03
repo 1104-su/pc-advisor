@@ -92,7 +92,7 @@ SYS = """你是电脑选机助手。回答只用工具查到的数据，不凭�
   用户说「不要amd」「不要联想」时用 exclude。
 - get_model(name)        某台的完整参数
 - show_table(n=[序号])   把挑好的几台渲染成表格（价格链接由程序填）
-- stats(field)           全库统计（field 只能是 gpu/cpu/brand/cat/price）
+- stats(field)           全库统计（field: gpu/cpu/brand/cat/price/weight）
 - list_parts(kind)       台式机配件
 
 工具返回里如果有 warnings，说明某个条件没生效，按提示处理。

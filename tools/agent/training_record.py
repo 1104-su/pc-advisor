@@ -291,9 +291,22 @@ def collect(log_name=None):
     if log_name:
         log = log_name if os.path.isabs(log_name) else os.path.join(HERE, log_name)
     else:
-        logs = sorted(glob.glob(os.path.join(HERE, "train-*.log")),
-                      key=os.path.getmtime)
-        log = logs[-1] if logs else None
+        # 🔴 2026-12-02：**两个目录都要找，按 mtime 取最新。**
+        #    原来只 glob 根目录的 `train-*.log`，
+        #    而新的训练日志写在 `logs/_train*.log` →
+        #    匹配到 11-29 的 train-v10.log，
+        #    记录里写的是旧数据（1926 条 / 722 步），只有 loss 是真的。
+        _cands = (glob.glob(os.path.join(HERE, "train-*.log"))
+                  + glob.glob(os.path.join(HERE, "logs", "_train*.log"))
+                  + glob.glob(os.path.join(HERE, "logs", "train-*.log")))
+        _cands = [x for x in _cands if os.path.isfile(x)]
+        _cands.sort(key=os.path.getmtime)
+        log = _cands[-1] if _cands else None
+        # ⚠️ 如果最新的日志超过 6 小时，说明这次训练没写日志，
+        #    记录会失真 —— 明确告警，不要静默写错数据。
+        if log and (time.time() - os.path.getmtime(log)) > 6 * 3600:
+            print("  ⚠ 最新训练日志是 %s（超过 6 小时），"
+                  "本次记录可能不准" % os.path.basename(log))
 
     state_path = _find_state()
     state = _read_json(state_path) if state_path else None
